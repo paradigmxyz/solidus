@@ -2,6 +2,7 @@ import EvmCompiler.TypedCfg.PeepholeProgram
 import EvmCompiler.TypedCfg.VirtualStackPairPreservation
 import EvmCompiler.TypedCfg.MetadataStrip
 import EvmCompiler.TypedCfg.SeamPushPop
+import EvmCompiler.TypedCfg.ReturnDispatchOpt
 
 /-!
 # Post-virtual-stack cleanup & standalone single-block virtual scheduling
@@ -947,10 +948,24 @@ theorem openStep_postPeepholeProgram_congr
         (List.forall_iff_forall_mem.mp hIndependent) block hMem
       exact openRun_postPeepholeBlock_congr block hBlockTyped hBlockIndep hRel
 
-@[irreducible] def seamSteps : Nat := 16
+@[irreducible] def seamSteps : Nat := 8
+
+abbrev stage1Program (program : Program) : Program :=
+  MetadataStrip.stripAllBlocksProgram (postPeepholeProgram (postPeepholeProgram program))
+
+abbrev stage2Program (program : Program) : Program :=
+  ReturnDispatchOpt.optimizeProgram (stage1Program program)
 
 abbrev preSeamProgram (program : Program) : Program :=
-  MetadataStrip.stripAllBlocksProgram (postPeepholeProgram (postPeepholeProgram program))
+  MetadataStrip.stripAllBlocksProgram (postPeepholeProgram (postPeepholeProgram (stage2Program program)))
+
+@[simp] theorem stage1Program_entry (program : Program) :
+    (stage1Program program).entry = program.entry := by
+  simp [stage1Program]
+
+@[simp] theorem stage2Program_entry (program : Program) :
+    (stage2Program program).entry = program.entry := by
+  simp [stage2Program]
 
 @[simp] theorem preSeamProgram_entry (program : Program) :
     (preSeamProgram program).entry = program.entry := by
@@ -989,14 +1004,19 @@ theorem checkedPostCleanProgram_wellTyped_parts {program : Program}
     exact False.elim (hTypedOut.2.2.1 rfl)
 
 def CheckedPostStepRel (program : Program) (label : Label) (st1 st2 : EVMState) : Prop :=
-  ∃ mid1 mid2,
-    SameRuntimeData st1 mid1 ∧
+  ∃ r1 r2 mid1 mid2,
+    SameRuntimeData st1 r1 ∧
+    ReturnDispatchOpt.OptimizeStepRel (stage1Program program) label r1 r2 ∧
+    SameRuntimeData r2 mid1 ∧
     SeamPushPop.SeamIterStepRel seamSteps (preSeamProgram program) label mid1 mid2 ∧
     SameRuntimeData mid2 st2
 
 theorem checkedPostStepRel_entry (program : Program) (st : EVMState) :
     CheckedPostStepRel program program.entry st st :=
-  ⟨st, st, SameRuntimeData.refl st,
+  ⟨st, st, st, st,
+    SameRuntimeData.refl st,
+    by simpa using ReturnDispatchOpt.optimizeStepRel_entry (stage1Program program) st,
+    SameRuntimeData.refl st,
     by simpa using SeamPushPop.seamIterStepRel_entry seamSteps (preSeamProgram program) st,
     SameRuntimeData.refl st⟩
 
@@ -1010,6 +1030,27 @@ def CheckedPostOutcomeRel (program : Program) :
     (InteractionCongruence.Block.RuntimeOutcomeRel o1 o2 ∧
       ∀ next s, o1 ≠ .ok (.jump next s))
 
+private theorem compose_post_3 {p : Program}
+    (hWT : p.WellTyped) (hPC : p.ProgramCounterIndependent)
+    {label : Label} {s1 s2 : EVMState} (hRel : SameRuntimeData s1 s2) :
+    Simulation.Interaction.Rel InteractionCongruence.Block.RuntimeOutcomeRel
+      (InteractionSemantics.Program.openStep p label s1)
+      (InteractionSemantics.Program.openStep
+        (MetadataStrip.stripAllBlocksProgram (postPeepholeProgram (postPeepholeProgram p)))
+        label s2) := by
+  have hWT1 := postPeepholeProgram_wellTyped hWT
+  have hPC1 := postPeepholeProgram_programCounterIndependent hPC
+  have hWT2 := postPeepholeProgram_wellTyped hWT1
+  have hPC2 := postPeepholeProgram_programCounterIndependent hPC1
+  have h1 := openStep_postPeepholeProgram_congr (label := label) hWT hPC hRel
+  have h2 := openStep_postPeepholeProgram_congr (label := label) hWT1 hPC1 (SameRuntimeData.refl s2)
+  have h3 := MetadataStrip.openStep_stripAllBlocksProgram_congr (label := label)
+    hWT2 hPC2 (SameRuntimeData.refl s2)
+  refine Simulation.Interaction.Rel.mono
+    (Simulation.Interaction.Rel.trans (Simulation.Interaction.Rel.trans h1 h2) h3) ?_
+  rintro l r ⟨m2, ⟨m1, ha, hb⟩, hc⟩
+  exact runtimeOutcomeRel_trans (runtimeOutcomeRel_trans ha hb) hc
+
 theorem openStep_checkedPostCleanProgram_congr
     {program : Program} {label : Label}
     {state1 state2 : EVMState}
@@ -1020,29 +1061,29 @@ theorem openStep_checkedPostCleanProgram_congr
       (InteractionSemantics.Program.openStep
         (checkedPostCleanProgram program) label state2) := by
   obtain ⟨hWT, hPC, hEq⟩ := checkedPostCleanProgram_wellTyped_parts hTypedOut
-  rcases hStep with ⟨mid1, mid2, hS1, hSeamStep, hS2⟩
+  rcases hStep with ⟨r1, r2, mid1, mid2, hSR1, hRetStep, hSR2, hSeamStep, hS2⟩
   rw [hEq]
-  have hWT1 := postPeepholeProgram_wellTyped hWT
-  have hPC1 := postPeepholeProgram_programCounterIndependent hPC
-  have hWT2 := postPeepholeProgram_wellTyped hWT1
-  have hPC2 := postPeepholeProgram_programCounterIndependent hPC1
+  have hWTS1 : (stage1Program program).WellTyped :=
+    MetadataStrip.stripAllBlocksProgram_wellTyped
+      (postPeepholeProgram_wellTyped (postPeepholeProgram_wellTyped hWT))
+  have hPCS1 : (stage1Program program).ProgramCounterIndependent :=
+    MetadataStrip.stripAllBlocksProgram_programCounterIndependent
+      (postPeepholeProgram_programCounterIndependent
+        (postPeepholeProgram_programCounterIndependent hPC))
+  have hWTS2 : (stage2Program program).WellTyped :=
+    ReturnDispatchOpt.optimizeProgram_wellTyped hWTS1
+  have hPCS2 : (stage2Program program).ProgramCounterIndependent :=
+    ReturnDispatchOpt.optimizeProgram_programCounterIndependent hPCS1
   have hWTPre : (preSeamProgram program).WellTyped :=
-    MetadataStrip.stripAllBlocksProgram_wellTyped hWT2
+    MetadataStrip.stripAllBlocksProgram_wellTyped
+      (postPeepholeProgram_wellTyped (postPeepholeProgram_wellTyped hWTS2))
   have hPCPre : (preSeamProgram program).ProgramCounterIndependent :=
-    MetadataStrip.stripAllBlocksProgram_programCounterIndependent hPC2
-  have hPre1 := openStep_postPeepholeProgram_congr (label := label) hWT hPC hS1
-  have hPre2 := openStep_postPeepholeProgram_congr (label := label) hWT1 hPC1
-    (SameRuntimeData.refl mid1)
-  have hPre3 := MetadataStrip.openStep_stripAllBlocksProgram_congr (label := label)
-    hWT2 hPC2 (SameRuntimeData.refl mid1)
-  have hPre :
-      Simulation.Interaction.Rel InteractionCongruence.Block.RuntimeOutcomeRel
-        (InteractionSemantics.Program.openStep program label state1)
-        (InteractionSemantics.Program.openStep (preSeamProgram program) label mid1) := by
-    refine Simulation.Interaction.Rel.mono
-      (Simulation.Interaction.Rel.trans (Simulation.Interaction.Rel.trans hPre1 hPre2) hPre3) ?_
-    rintro l r ⟨m2, ⟨m1, ha, hb⟩, hc⟩
-    exact runtimeOutcomeRel_trans (runtimeOutcomeRel_trans ha hb) hc
+    MetadataStrip.stripAllBlocksProgram_programCounterIndependent
+      (postPeepholeProgram_programCounterIndependent
+        (postPeepholeProgram_programCounterIndependent hPCS2))
+  have hStage1 := compose_post_3 hWT hPC (label := label) hSR1
+  have hStage2 := ReturnDispatchOpt.openStep_optimizeProgram_congr hWTS1 hPCS1 hRetStep
+  have hMid := compose_post_3 hWTS2 hPCS2 (label := label) hSR2
   have hSeam := SeamPushPop.openStep_seamIter_congr seamSteps hWTPre hPCPre hSeamStep
   have hWTSeam := SeamPushPop.seamIter_wellTyped seamSteps hWTPre
   have hPCSeam := SeamPushPop.seamIter_programCounterIndependent seamSteps hPCPre
@@ -1061,10 +1102,12 @@ theorem openStep_checkedPostCleanProgram_congr
       (Simulation.Interaction.Rel.trans hPost1 hPost2) ?_
     rintro l r ⟨m, ha, hb⟩
     exact runtimeOutcomeRel_trans ha hb
+  have hLeftHalf := Simulation.Interaction.Rel.trans hStage1 hStage2
+  have hRightHalf := Simulation.Interaction.Rel.trans (Simulation.Interaction.Rel.trans hMid hSeam) hPost
   refine Simulation.Interaction.Rel.mono
-    (Simulation.Interaction.Rel.trans (Simulation.Interaction.Rel.trans hPre hSeam) hPost) ?_
-  rintro o1 o4 ⟨o3, ⟨o2, hO12, hO23⟩, hO34⟩
-  rcases hO23 with ⟨next, m1Next, m2Next, ho2Eq, ho3Eq, hNextSeam⟩ | ⟨hR23, hNotJ2⟩
+    (Simulation.Interaction.Rel.trans hLeftHalf hRightHalf) ?_
+  rintro o1 o6 ⟨o3, ⟨o2, hO12, hO23⟩, ⟨o5, ⟨o4, hO34, hO45⟩, hO56⟩⟩
+  rcases hO23 with ⟨next, r1Next, r2Next, ho2Eq, ho3Eq, hNextRet⟩ | ⟨hR23, hNotJ2⟩
   · rw [ho2Eq] at hO12
     rw [ho3Eq] at hO34
     cases hO12 with
@@ -1076,16 +1119,39 @@ theorem openStep_checkedPostCleanProgram_congr
             | ok hOut34 =>
                 cases hOut34 with
                 | jump _ hS34 =>
-                    rename_i s4Next
-                    exact Or.inl ⟨next, s1Next, s4Next, rfl, rfl,
-                      ⟨m1Next, m2Next, hS12, hNextSeam, hS34⟩⟩
-  · refine Or.inr ⟨runtimeOutcomeRel_trans (runtimeOutcomeRel_trans hO12 hR23) hO34, ?_⟩
-    intro next s ho1
-    rw [ho1] at hO12
-    cases hO12 with
-    | ok hOut12 =>
-        cases hOut12 with
-        | jump _ _ => exact hNotJ2 next _ rfl
+                    rename_i m1Next
+                    rcases hO45 with ⟨next', m1Next', m2Next, ho4Eq, ho5Eq, hNextSeam⟩ | ⟨_, hNotJ4⟩
+                    · cases ho4Eq
+                      rw [ho5Eq] at hO56
+                      cases hO56 with
+                      | ok hOut56 =>
+                          cases hOut56 with
+                          | jump _ hS56 =>
+                              rename_i s6Next
+                              exact Or.inl ⟨next, s1Next, s6Next, rfl, rfl,
+                                ⟨r1Next, r2Next, m1Next, m2Next,
+                                  hS12, hNextRet, hS34, hNextSeam, hS56⟩⟩
+                    · exact False.elim (hNotJ4 next m1Next rfl)
+  · rcases hO45 with ⟨next', m1Next', _, ho4Eq, _, _⟩ | ⟨hR45, _⟩
+    · rw [ho4Eq] at hO34
+      cases hO34 with
+      | ok hOut34 =>
+          cases hOut34 with
+          | jump _ _ =>
+              rename_i r2Next'
+              cases hR23 with
+              | ok hOut23 =>
+                  cases hOut23 with
+                  | jump _ _ => exact False.elim (hNotJ2 next' _ rfl)
+    · refine Or.inr ⟨runtimeOutcomeRel_trans
+        (runtimeOutcomeRel_trans
+          (runtimeOutcomeRel_trans (runtimeOutcomeRel_trans hO12 hR23) hO34) hR45) hO56, ?_⟩
+      intro next s ho1
+      rw [ho1] at hO12
+      cases hO12 with
+      | ok hOut12 =>
+          cases hOut12 with
+          | jump _ _ => exact hNotJ2 next _ rfl
 
 /-! ## 4. Standalone Single-Block Virtual-Stack Optimization -/
 
