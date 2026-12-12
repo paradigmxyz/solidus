@@ -131,14 +131,43 @@ def collectSafeMachineAliases (entry : Label) :
         collectSafeMachineAliases entry rest (block :: kept) aliases
           (blockClosed? block)
 
-/-- Greedy physical fallthrough layout.  Certification below independently
-checks that every label still denotes its exact rewritten machine block. -/
-def layoutSuccessor? (block : MachineBlock) : Option Label :=
+/-- Greedy physical fallthrough layout with Smith's-rule `< 256`-byte branch
+window packing.  Certification below independently checks that every label
+still denotes its exact rewritten machine block. -/
+def labelLt : Label → Label → Bool
+  | .named a, .named b => decide (a < b)
+  | .named _, .generated _ _ => true
+  | .generated _ _, .named _ => false
+  | .generated s1 t1, .generated s2 t2 =>
+      if s1 == s2 then decide (t1 < t2) else decide (s1 < s2)
+
+def labelLe (a b : Label) : Bool :=
+  a == b || labelLt a b
+
+def layoutSuccessor? (aliases : LabelAliases) (block : MachineBlock) :
+    Option Label :=
   match block.code.getLast? with
-  | some (.jump target) => some target
+  | some (.jump target) => some (resolveAlias aliases target)
   | _ => none
 
-def growMachineLayout (blocks : List MachineBlock) :
+def existingFallthroughOwners (aliases : LabelAliases) :
+    List MachineBlock → List (Label × Label)
+  | prev :: next :: rest =>
+      let tail := existingFallthroughOwners aliases (next :: rest)
+      if layoutSuccessor? aliases prev == some next.label then
+        (next.label, prev.label) :: tail
+      else
+        tail
+  | _ => []
+
+def mayClaimFallthrough (owners : List (Label × Label))
+    (pred target : Label) : Bool :=
+  match owners.find? (fun p => p.1 == target) with
+  | some (_, owner) => owner == pred
+  | none => true
+
+def growMachineLayout (aliases : LabelAliases)
+    (owners : List (Label × Label)) (blocks : List MachineBlock) :
     Nat → Label → List Label → List MachineBlock × List Label
   | 0, _, placed => ([], placed)
   | fuel + 1, start, placed =>
@@ -148,27 +177,145 @@ def growMachineLayout (blocks : List MachineBlock) :
         | none => ([], placed)
         | some block =>
             let placed := start :: placed
-            match layoutSuccessor? block with
+            match layoutSuccessor? aliases block with
             | none => ([block], placed)
             | some target =>
-                let (tail, placed) := growMachineLayout blocks fuel target placed
-                (block :: tail, placed)
+                if mayClaimFallthrough owners block.label target then
+                  let (tail, placed) :=
+                    growMachineLayout aliases owners blocks fuel target placed
+                  (block :: tail, placed)
+                else
+                  ([block], placed)
 
-def layoutMachineBlocks (entry : Label)
+def instrEstBytes : Instr → Nat
+  | .label _ => 0
+  | .prim _ => 1
+  | .push _ => 2
+  | .pushLabel _ => 2
+  | .jump _ => 3
+  | .jumpi _ => 3
+  | .jumpDynamic => 1
+
+def nonElidedBlockTargets (aliases : LabelAliases) (hasFallthrough : Bool)
+    (block : MachineBlock) : List Label :=
+  let code := if hasFallthrough then block.code.dropLast else block.code
+  code.filterMap fun instr =>
+    match instr with
+    | .jump t | .jumpi t | .pushLabel t => some (resolveAlias aliases t)
+    | _ => none
+
+def chainTargets (aliases : LabelAliases) : List MachineBlock → List Label
+  | [] => []
+  | [b] => nonElidedBlockTargets aliases false b
+  | b :: next :: rest =>
+      nonElidedBlockTargets aliases true b ++
+        chainTargets aliases (next :: rest)
+
+def countRefs (targets : List Label) (lbl : Label) : Nat :=
+  targets.foldl (fun acc t => if t == lbl then acc + 1 else acc) 0
+
+def blockEstBytes (hasFallthrough : Bool) (isReferenced : Bool)
+    (block : MachineBlock) : Nat :=
+  let code := if hasFallthrough then block.code.dropLast else block.code
+  let jd := if isReferenced then 1 else 0
+  code.foldl (fun acc i => acc + instrEstBytes i) jd
+
+def chainEstBytes (targets : List Label) : List MachineBlock → Nat
+  | [] => 0
+  | [b] => blockEstBytes false (targets.contains b.label) b
+  | b :: next :: rest =>
+      blockEstBytes true (targets.contains b.label) b +
+        chainEstBytes targets (next :: rest)
+
+structure ScoredChain where
+  blocks : List MachineBlock
+  headLabel : Label
+  headRefs : Nat
+  totalRefs : Nat
+  estBytes : Nat
+
+def scoredChainLe (a b : ScoredChain) : Bool :=
+  let lhs := a.totalRefs * Nat.max 1 b.estBytes
+  let rhs := b.totalRefs * Nat.max 1 a.estBytes
+  if lhs != rhs then
+    decide (rhs < lhs)
+  else if a.estBytes != b.estBytes then
+    decide (a.estBytes < b.estBytes)
+  else
+    labelLe a.headLabel b.headLabel
+
+def packPush1Window :
+    Nat → List ScoredChain → List ScoredChain → List ScoredChain
+  | _, [], deferred =>
+      match deferred with
+      | [] => []
+      | first :: restDef =>
+          -- Pick the highest-headRefs straddler whose head lands at curPc < 256
+          let best := restDef.foldl (fun best c =>
+            if best.headRefs < c.headRefs then c else best) first
+          best :: deferred.filter (fun c => c.headLabel != best.headLabel)
+  | curPc, c :: rest, deferred =>
+      if c.totalRefs > 0 && curPc + c.estBytes ≤ 248 then
+        c :: packPush1Window (curPc + c.estBytes) rest deferred
+      else if curPc ≤ 250 then
+        packPush1Window curPc rest (deferred ++ [c])
+      else
+        deferred ++ (c :: rest)
+
+def layoutMachineBlocks (entry : Label) (aliases : LabelAliases)
     (blocks : List MachineBlock) : List MachineBlock :=
-  let successors := blocks.filterMap layoutSuccessor?
+  let owners := existingFallthroughOwners aliases blocks
+  let claimedTargets :=
+    blocks.filterMap fun b =>
+      match layoutSuccessor? aliases b with
+      | some t => if mayClaimFallthrough owners b.label t then some t else none
+      | none => none
   let heads := (blocks.filter fun block =>
-    !successors.contains block.label).map MachineBlock.label
-  let seeds := entry :: (heads ++ blocks.map MachineBlock.label)
-  (seeds.foldl (fun state seed =>
-    let grown := growMachineLayout blocks blocks.length seed state.2
-    (state.1 ++ grown.1, grown.2)) ([], [])).1
+    block.label != entry && !claimedTargets.contains block.label).map
+      MachineBlock.label
+  let allLabels :=
+    (blocks.filter fun block => block.label != entry).map
+      MachineBlock.label
+  let entryGrown :=
+    growMachineLayout aliases owners blocks blocks.length entry []
+  let entryChain := entryGrown.1
+  let nonEntrySeeds := heads ++ allLabels
+  let chains :=
+    (nonEntrySeeds.foldl (fun (state : List (List MachineBlock) × List Label) seed =>
+      let grown :=
+        growMachineLayout aliases owners blocks blocks.length seed state.2
+      if grown.1.isEmpty then state
+      else (grown.1 :: state.1, grown.2)) ([], entryGrown.2)).1.reverse
+  let allTargets :=
+    (entryChain :: chains).flatMap (chainTargets aliases)
+  let entryBytes := chainEstBytes allTargets entryChain
+  let scored : List ScoredChain :=
+    chains.filterMap fun ch =>
+      match ch with
+      | [] => none
+      | h :: _ =>
+          let hRefs := countRefs allTargets h.label
+          let tRefs := ch.foldl (fun acc b => acc + countRefs allTargets b.label) 0
+          let sz := chainEstBytes allTargets ch
+          some
+            { blocks := ch
+              headLabel := h.label
+              headRefs := hRefs
+              totalRefs := tRefs
+              estBytes := sz }
+  let sorted := scored.mergeSort scoredChainLe
+  let packed :=
+    if entryBytes ≤ 250 then
+      packPush1Window entryBytes sorted []
+    else
+      sorted
+  entryChain ++ packed.flatMap ScoredChain.blocks
 
 def collectMachineAliases (entry : Label)
     (blocks : List MachineBlock) (kept : List MachineBlock)
     (aliases : LabelAliases) : List MachineBlock × LabelAliases :=
   let collected := collectSafeMachineAliases entry blocks kept aliases false
-  (layoutMachineBlocks entry collected.1, collected.2)
+  (layoutMachineBlocks entry collected.2 collected.1, collected.2)
 
 def aliasesClosed? (original : List MachineBlock)
     (aliases : LabelAliases) : Bool :=
