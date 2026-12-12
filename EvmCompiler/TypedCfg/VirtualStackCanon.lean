@@ -410,6 +410,23 @@ def runtimeInstrCost : Instr → Nat
 def runtimeBodyCost (body : List Instr) : Nat :=
   body.foldl (fun total instr => total + runtimeInstrCost instr) 0
 
+def estInstrBytes : Instr → Nat
+  | .bindLocals _ _ | .bindScratch _ _ _ | .relabel _ => 0
+  | .unwind target => target.length
+  | .push v =>
+      if v = EvmYul.UInt256.ofNat 0 then 1 else 2
+  | _ => 1
+
+def estBodyBytes (body : List Instr) : Nat :=
+  body.foldl (fun total instr => total + estInstrBytes instr) 0
+
+def blocksBetter (cand ref : List Block) : Bool :=
+  let cCost := runtimeBodyCost (cand.flatMap Block.body)
+  let rCost := runtimeBodyCost (ref.flatMap Block.body)
+  let cBytes := estBodyBytes (cand.flatMap Block.body)
+  let rBytes := estBodyBytes (ref.flatMap Block.body)
+  decide (cCost < rCost ∨ (cCost = rCost ∧ cBytes < rBytes))
+
 def chainStep (program : Program) (left right : Block) : Bool :=
   decide
     (left.term = .jump right.label ∧
@@ -655,18 +672,27 @@ def certify? (source target : List Block) : Option Certificate := do
   some { blocks, final }
 
 /--
-Erase only the exact residual forms produced by virtual-stack generation.
-No attempt is made to commute arbitrary operations or to see through
-annotations.
+Erase residual stack-shuffle identities produced by virtual-stack generation.
+Because `.dup`, `.swap`, and `.pop` emit no trace events, every rewrite here is
+independently re-checked by `Block.bodyType?` and `certify?`.
 -/
-def cleanupObservedCommBody : List Instr → List Instr
-  | .swap 0 :: .prim op :: rest =>
-      if traceCommutative? op then
-        .prim op :: cleanupObservedCommBody rest
-      else
-        .swap 0 :: cleanupObservedCommBody (.prim op :: rest)
-  | instr :: rest => instr :: cleanupObservedCommBody rest
+def cleanupShuffleTail : List Instr → List Instr
   | [] => []
+  | instr :: rest =>
+      match instr, cleanupShuffleTail rest with
+      | .dup _, .pop :: rest' => rest'
+      | .swap d, .swap d' :: rest' =>
+          if d = d' then rest' else .swap d :: .swap d' :: rest'
+      | .dup 0, .swap 0 :: rest' => .dup 0 :: rest'
+      | .swap 0, .prim op :: rest' =>
+          if traceCommutative? op then
+            .prim op :: rest'
+          else
+            .swap 0 :: .prim op :: rest'
+      | instr', tail => instr' :: tail
+
+def cleanupObservedCommBody (body : List Instr) : List Instr :=
+  cleanupShuffleTail (ShuffleCanon.canonBody (cleanupShuffleTail body))
 
 /--
 Fail closed on typing: a changed body is retained only when it computes the
@@ -689,21 +715,70 @@ def cleanupObservedCommBlocks? :
       let rest ← cleanupObservedCommBlocks? rest
       some (block :: rest)
 
+namespace EagerBoundary
+
+partial def distribute? : List Block → Shape → State →
+    Option (List Block)
+  | [], _, _ => some []
+  | [block], input, state => do
+      if state.target.code.isEmpty then pure () else none
+      let after ← translateChunk block.body [] state
+      let target ← reconcile after.source after.target
+      let body := target.code ++ [.relabel block.output]
+      if Block.bodyType? body input = some block.output then
+        pure ()
+      else
+        none
+      some [{ block with input, body }]
+  | block :: next :: rest, input, state => do
+      if state.target.code.isEmpty then pure () else none
+      let future := (next :: rest).flatMap Block.body
+      let after ← translateChunk block.body future state
+      let afterSourceState : SourceState :=
+        { stack := after.source, nextAtom := after.nextAtom }
+      let neededAtSeam ← futureNeeds future afterSourceState
+      let droppedTarget ← dropDeadTop neededAtSeam after.target
+      let body := droppedTarget.code
+      let output ← Block.bodyType? body input
+      if after.source.length = block.output.length then pure () else none
+      if droppedTarget.stack.length = output.length then pure () else none
+      let tailState :=
+        { after with target := { droppedTarget with code := [] } }
+      let tail ← distribute? (next :: rest) output tailState
+      some ({ block with input, body, output } :: tail)
+
+def candidateCore? (chain : List Block) : Option (List Block) := do
+  let head ← chain.head?
+  let atoms := List.range head.input.length
+  distribute? chain head.input
+    { source := atoms
+      target := { stack := atoms }
+      nextAtom := atoms.length }
+
+end EagerBoundary
+
+def pickBestCandidate : Option (List Block) → Option (List Block) → Option (List Block)
+  | some a, some b => if blocksBetter b a then some b else some a
+  | none, other => other
+  | other, none => other
+
 def candidate? (source : List Block) : Option (List Block) :=
   let modern := do
     let candidate ← candidateCore? source
+    let candidate ← cleanupObservedCommBlocks? candidate
+    let _ ← certify? source candidate
+    some candidate
+  let eager := do
+    let candidate ← EagerBoundary.candidateCore? source
+    let candidate ← cleanupObservedCommBlocks? candidate
     let _ ← certify? source candidate
     some candidate
   let legacy := do
     let candidate ← Legacy.candidateCore? source
+    let candidate ← cleanupObservedCommBlocks? candidate
     let _ ← certify? source candidate
     some candidate
-  match modern, legacy with
-  | some a, some b =>
-      if runtimeBodyCost (b.flatMap Block.body) < runtimeBodyCost (a.flatMap Block.body)
-        then some b else some a
-  | none, other => other
-  | other, none => other
+  pickBestCandidate (pickBestCandidate modern eager) legacy
 
 def blocksCost (blocks : List Block) : Nat :=
   runtimeBodyCost (blocks.flatMap Block.body)
@@ -818,6 +893,18 @@ def cleanupTransportBoundaryOnce? (left right : Block) :
                 typedBoundaryCandidate? left right leftBody
                   rightSuffix
             | _ => none
+          else
+            none
+      | _ => none
+  | .swap 0 =>
+      let (_rightPrefix, rightRuntime, rightRest) ←
+        splitFirstRuntime? right.body
+      match rightRuntime with
+      | .swap 0 =>
+          typedBoundaryCandidate? left right leftPrefix rightRest
+      | .prim op =>
+          if traceCommutative? op then
+            typedBoundaryCandidate? left right leftPrefix right.body
           else
             none
       | _ => none

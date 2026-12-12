@@ -15,6 +15,7 @@ import EvmCompiler.TypedCfg.ShuffleCanonChain
 import EvmCompiler.TypedCfg.BlockReorderCanon
 import EvmCompiler.TypedCfg.ConstTrueBranch
 import EvmCompiler.TypedCfg.VirtualStackCanon
+import EvmCompiler.TypedCfg.PostVirtualCleanup
 import EvmCompiler.Assembly.Bytecode
 
 namespace EvmCompiler
@@ -46,7 +47,7 @@ abbrev reorderedProgram (cfg : TypedCfg.Program) : TypedCfg.Program :=
           (TypedCfg.Peephole.normalizeProgram cfg))))
 
 abbrev virtualProgram (cfg : TypedCfg.Program) : TypedCfg.Program :=
-  TypedCfg.VirtualStack.canonProgram (reorderedProgram cfg)
+  TypedCfg.PostVirtualCleanup.fullVirtualTransform (reorderedProgram cfg)
 
 /--
 Fail-open gate for the virtual-stack layer.  The candidate must independently
