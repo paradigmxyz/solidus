@@ -293,12 +293,21 @@ def solveCert (program : Program) : Cert := Id.run do
         cert := (b.label, (retLbl, d)) :: cert
   return cert.reverse
 
+def hasSmallReturnDispatch (program : Program) : Bool :=
+  program.blocks.any fun b =>
+    match b.term with
+    | .returnDispatch retc sites => decide (1 ≤ sites.length ∧ sites.length ≤ 2 ∧ retc ≤ 16)
+    | _ => false
+
 def optimizeProgram (program : Program) : Program :=
-  let cert := solveCert program
-  if checkCert program cert then
-    let next := rewriteWithCert program cert
-    if next.wellTyped? && next.programCounterIndependent? then
-      BlockReorder.reorderProgram next
+  if hasSmallReturnDispatch program then
+    let cert := solveCert program
+    if checkCert program cert then
+      let next := rewriteWithCert program cert
+      if next.wellTyped? && next.programCounterIndependent? then
+        BlockReorder.reorderProgram next
+      else
+        program
     else
       program
   else
@@ -350,38 +359,44 @@ theorem findBlock?_rewriteWithCert (p : Program) (c : Cert) (lbl : Label) :
   dsimp only
   split
   · split
-    · exact BlockReorder.reorderProgram_entry _
+    · split
+      · exact BlockReorder.reorderProgram_entry _
+      · rfl
     · rfl
   · rfl
 
 theorem optimizeProgram_wellTyped {p : Program} (h : p.WellTyped) :
     (optimizeProgram p).WellTyped := by
   unfold optimizeProgram
-  dsimp only
-  by_cases hC : checkCert p (solveCert p) = true
-  · rw [if_pos hC]
-    by_cases hW : ((rewriteWithCert p (solveCert p)).wellTyped? &&
-        (rewriteWithCert p (solveCert p)).programCounterIndependent?) = true
-    · rw [if_pos hW]
-      exact BlockReorder.wellTyped_reorderProgram _
-        (Program.wellTyped_of_check ((Bool.and_eq_true _ _).mp hW).1)
-    · rw [if_neg hW]; exact h
-  · rw [if_neg hC]; exact h
+  by_cases hH : hasSmallReturnDispatch p = true
+  · rw [if_pos hH]; dsimp only
+    by_cases hC : checkCert p (solveCert p) = true
+    · rw [if_pos hC]
+      by_cases hW : ((rewriteWithCert p (solveCert p)).wellTyped? &&
+          (rewriteWithCert p (solveCert p)).programCounterIndependent?) = true
+      · rw [if_pos hW]
+        exact BlockReorder.wellTyped_reorderProgram _
+          (Program.wellTyped_of_check ((Bool.and_eq_true _ _).mp hW).1)
+      · rw [if_neg hW]; exact h
+    · rw [if_neg hC]; exact h
+  · rw [if_neg hH]; exact h
 
 theorem optimizeProgram_programCounterIndependent {p : Program}
     (h : p.ProgramCounterIndependent) :
     (optimizeProgram p).ProgramCounterIndependent := by
   unfold optimizeProgram
-  dsimp only
-  by_cases hC : checkCert p (solveCert p) = true
-  · rw [if_pos hC]
-    by_cases hW : ((rewriteWithCert p (solveCert p)).wellTyped? &&
-        (rewriteWithCert p (solveCert p)).programCounterIndependent?) = true
-    · rw [if_pos hW]
-      exact BlockReorder.programCounterIndependent_reorderProgram _
-        (Program.programCounterIndependent_of_check ((Bool.and_eq_true _ _).mp hW).2)
-    · rw [if_neg hW]; exact h
-  · rw [if_neg hC]; exact h
+  by_cases hH : hasSmallReturnDispatch p = true
+  · rw [if_pos hH]; dsimp only
+    by_cases hC : checkCert p (solveCert p) = true
+    · rw [if_pos hC]
+      by_cases hW : ((rewriteWithCert p (solveCert p)).wellTyped? &&
+          (rewriteWithCert p (solveCert p)).programCounterIndependent?) = true
+      · rw [if_pos hW]
+        exact BlockReorder.programCounterIndependent_reorderProgram _
+          (Program.programCounterIndependent_of_check ((Bool.and_eq_true _ _).mp hW).2)
+      · rw [if_neg hW]; exact h
+    · rw [if_neg hC]; exact h
+  · rw [if_neg hH]; exact h
 
 /-! ## 4. Dynamic Call-Frame Invariant & Instruction/Body Preservation -/
 
@@ -1734,9 +1749,10 @@ theorem openStep_rewriteWithCert_congr
 
 def OptimizeStepRel (program : Program) (label : Label) (st1 st2 : EVMState) : Prop :=
   let cert := solveCert program
-  if checkCert program cert &&
-      ((rewriteWithCert program cert).wellTyped? &&
-        (rewriteWithCert program cert).programCounterIndependent?) then
+  if hasSmallReturnDispatch program &&
+      (checkCert program cert &&
+        ((rewriteWithCert program cert).wellTyped? &&
+          (rewriteWithCert program cert).programCounterIndependent?)) then
     RetStepRel program cert label st1 st2
   else
     SameRuntimeData st1 st2
@@ -1746,11 +1762,12 @@ theorem optimizeStepRel_entry (program : Program) (st : EVMState) :
   unfold OptimizeStepRel
   dsimp only
   by_cases hG :
-      (checkCert program (solveCert program) &&
-        ((rewriteWithCert program (solveCert program)).wellTyped? &&
-          (rewriteWithCert program (solveCert program)).programCounterIndependent?)) = true
+      (hasSmallReturnDispatch program &&
+        (checkCert program (solveCert program) &&
+          ((rewriteWithCert program (solveCert program)).wellTyped? &&
+            (rewriteWithCert program (solveCert program)).programCounterIndependent?))) = true
   · rw [if_pos hG]
-    exact retStepRel_entry ((Bool.and_eq_true _ _).mp hG).1 st
+    exact retStepRel_entry ((Bool.and_eq_true _ _).mp ((Bool.and_eq_true _ _).mp hG).2).1 st
   · rw [if_neg hG]
     exact SameRuntimeData.refl st
 
@@ -1775,35 +1792,64 @@ theorem openStep_optimizeProgram_congr
   unfold OptimizeStepRel at hStep
   unfold optimizeProgram
   dsimp only at hStep ⊢
-  by_cases hC : checkCert program (solveCert program) = true
-  · rw [if_pos hC]
-    by_cases hW :
-        ((rewriteWithCert program (solveCert program)).wellTyped? &&
-          (rewriteWithCert program (solveCert program)).programCounterIndependent?) = true
-    · rw [if_pos hW]
-      have hBoth :
-          (checkCert program (solveCert program) &&
-            ((rewriteWithCert program (solveCert program)).wellTyped? &&
-              (rewriteWithCert program (solveCert program)).programCounterIndependent?)) = true := by
-        simp [hC, hW]
-      rw [if_pos hBoth] at hStep
-      have hNextWT : (rewriteWithCert program (solveCert program)).WellTyped :=
-        Program.wellTyped_of_check ((Bool.and_eq_true _ _).mp hW).1
-      rw [BlockReorder.openStep_reorderProgram _ hNextWT.1]
-      refine Simulation.Interaction.Rel.mono
-        (openStep_rewriteWithCert_congr hC hTyped hIndependent hNextWT hStep) ?_
-      intro o1 o2 hO
-      rcases hO with ⟨next, s1, s2, h1, h2, hN⟩ | hTerm
-      · refine Or.inl ⟨next, s1, s2, h1, h2, ?_⟩
-        unfold OptimizeStepRel; dsimp only; rw [if_pos hBoth]; exact hN
-      · exact Or.inr hTerm
-    · rw [if_neg hW]
-      have hNotBoth :
-          ¬((checkCert program (solveCert program) &&
-            ((rewriteWithCert program (solveCert program)).wellTyped? &&
-              (rewriteWithCert program (solveCert program)).programCounterIndependent?)) = true) := by
-        simp [hC, hW]
-      rw [if_neg hNotBoth] at hStep
+  by_cases hH : hasSmallReturnDispatch program = true
+  · rw [if_pos hH]
+    by_cases hC : checkCert program (solveCert program) = true
+    · rw [if_pos hC]
+      by_cases hW :
+          ((rewriteWithCert program (solveCert program)).wellTyped? &&
+            (rewriteWithCert program (solveCert program)).programCounterIndependent?) = true
+      · rw [if_pos hW]
+        have hAll :
+            (hasSmallReturnDispatch program &&
+              (checkCert program (solveCert program) &&
+                ((rewriteWithCert program (solveCert program)).wellTyped? &&
+                  (rewriteWithCert program (solveCert program)).programCounterIndependent?))) = true := by
+          simp [hH, hC, hW]
+        rw [if_pos hAll] at hStep
+        have hNextWT : (rewriteWithCert program (solveCert program)).WellTyped :=
+          Program.wellTyped_of_check ((Bool.and_eq_true _ _).mp hW).1
+        rw [BlockReorder.openStep_reorderProgram _ hNextWT.1]
+        refine Simulation.Interaction.Rel.mono
+          (openStep_rewriteWithCert_congr hC hTyped hIndependent hNextWT hStep) ?_
+        intro o1 o2 hO
+        rcases hO with ⟨next, s1, s2, h1, h2, hN⟩ | hTerm
+        · refine Or.inl ⟨next, s1, s2, h1, h2, ?_⟩
+          unfold OptimizeStepRel; dsimp only; rw [if_pos hAll]; exact hN
+        · exact Or.inr hTerm
+      · rw [if_neg hW]
+        have hNotAll :
+            ¬((hasSmallReturnDispatch program &&
+              (checkCert program (solveCert program) &&
+                ((rewriteWithCert program (solveCert program)).wellTyped? &&
+                  (rewriteWithCert program (solveCert program)).programCounterIndependent?))) = true) := by
+          simp [hH, hC, hW]
+        rw [if_neg hNotAll] at hStep
+        refine Simulation.Interaction.Rel.mono
+          (InteractionCongruence.Program.openStep_runtimeRel hTyped hIndependent hStep) ?_
+        intro o1 o2 hR
+        cases o1 with
+        | error _ => exact Or.inr ⟨hR, by simp⟩
+        | ok v1 =>
+            cases v1 with
+            | jump next s1 =>
+                cases hR with
+                | ok hOut =>
+                    cases hOut with
+                    | jump _ hS12 =>
+                        rename_i s2
+                        refine Or.inl ⟨next, s1, s2, rfl, rfl, ?_⟩
+                        unfold OptimizeStepRel; dsimp only; rw [if_neg hNotAll]; exact hS12
+            | fallthrough _ | returnDispatch _ | halt _ _ | invalid _ =>
+                exact Or.inr ⟨hR, by simp⟩
+    · rw [if_neg hC]
+      have hNotAll :
+          ¬((hasSmallReturnDispatch program &&
+            (checkCert program (solveCert program) &&
+              ((rewriteWithCert program (solveCert program)).wellTyped? &&
+                (rewriteWithCert program (solveCert program)).programCounterIndependent?))) = true) := by
+        simp [hH, hC]
+      rw [if_neg hNotAll] at hStep
       refine Simulation.Interaction.Rel.mono
         (InteractionCongruence.Program.openStep_runtimeRel hTyped hIndependent hStep) ?_
       intro o1 o2 hR
@@ -1818,16 +1864,17 @@ theorem openStep_optimizeProgram_congr
                   | jump _ hS12 =>
                       rename_i s2
                       refine Or.inl ⟨next, s1, s2, rfl, rfl, ?_⟩
-                      unfold OptimizeStepRel; dsimp only; rw [if_neg hNotBoth]; exact hS12
+                      unfold OptimizeStepRel; dsimp only; rw [if_neg hNotAll]; exact hS12
           | fallthrough _ | returnDispatch _ | halt _ _ | invalid _ =>
               exact Or.inr ⟨hR, by simp⟩
-  · rw [if_neg hC]
-    have hNotBoth :
-        ¬((checkCert program (solveCert program) &&
-          ((rewriteWithCert program (solveCert program)).wellTyped? &&
-            (rewriteWithCert program (solveCert program)).programCounterIndependent?)) = true) := by
-      simp [hC]
-    rw [if_neg hNotBoth] at hStep
+  · rw [if_neg hH]
+    have hNotAll :
+        ¬((hasSmallReturnDispatch program &&
+          (checkCert program (solveCert program) &&
+            ((rewriteWithCert program (solveCert program)).wellTyped? &&
+              (rewriteWithCert program (solveCert program)).programCounterIndependent?))) = true) := by
+      simp [hH]
+    rw [if_neg hNotAll] at hStep
     refine Simulation.Interaction.Rel.mono
       (InteractionCongruence.Program.openStep_runtimeRel hTyped hIndependent hStep) ?_
     intro o1 o2 hR
@@ -1842,7 +1889,7 @@ theorem openStep_optimizeProgram_congr
                 | jump _ hS12 =>
                     rename_i s2
                     refine Or.inl ⟨next, s1, s2, rfl, rfl, ?_⟩
-                    unfold OptimizeStepRel; dsimp only; rw [if_neg hNotBoth]; exact hS12
+                    unfold OptimizeStepRel; dsimp only; rw [if_neg hNotAll]; exact hS12
         | fallthrough _ | returnDispatch _ | halt _ _ | invalid _ =>
             exact Or.inr ⟨hR, by simp⟩
 

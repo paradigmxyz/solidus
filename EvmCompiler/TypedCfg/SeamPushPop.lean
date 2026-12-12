@@ -123,14 +123,19 @@ structure EdgeSpec where
   kind : TargetKind
   deriving DecidableEq, Repr
 
+def isCandidateTgt (b : Block) : Bool :=
+  match b.body with
+  | .pop :: _ => true
+  | _ => b.body.all isZeroWidthMeta
+
 def rawEdge? (program : Program) (a : Block) : Option EdgeSpec := do
   match a.term with
   | .jump xLabel =>
+      let (prefA, v, metaA) ← splitTrailingPush? a.body
       if xLabel ≠ program.entry ∧
           a.label ≠ xLabel ∧
           Peephole.refCount program xLabel = 1 then
         let x ← program.findBlock? xLabel
-        let (prefA, v, metaA) ← splitTrailingPush? a.body
         let rawMid ← Block.bodyType? prefA a.input
         match x.input.slots with
         | [] => none
@@ -168,7 +173,7 @@ def rawEdge? (program : Program) (a : Block) : Option EdgeSpec := do
   | _ => none
 
 def rawTgt? (program : Program) (b : Block) : Option EdgeSpec :=
-  if b.label ≠ program.entry ∧ Peephole.refCount program b.label = 1 then
+  if isCandidateTgt b = true ∧ b.label ≠ program.entry ∧ Peephole.refCount program b.label = 1 then
     match program.blocks.find? (fun a => a.term == Terminator.jump b.label) with
     | some a => rawEdge? program a
     | none => none
@@ -188,7 +193,7 @@ def cleanSrc? (program : Program) (a : Block) : Option EdgeSpec :=
   | none => none
 
 def cleanTgt? (program : Program) (b : Block) : Option EdgeSpec :=
-  if b.label ≠ program.entry ∧ Peephole.refCount program b.label = 1 then
+  if isCandidateTgt b = true ∧ b.label ≠ program.entry ∧ Peephole.refCount program b.label = 1 then
     match program.blocks.find? (fun a => a.term == Terminator.jump b.label) with
     | some a => cleanSrc? program a
     | none => none
@@ -283,19 +288,19 @@ theorem rawEdge?_parts {program : Program} {a : Block} {spec : EdgeSpec}
   | jump xLabel =>
       rw [hTerm] at h
       dsimp only at h
-      by_cases hG1 :
-          xLabel ≠ program.entry ∧ a.label ≠ xLabel ∧
-            Peephole.refCount program xLabel = 1
-      · rw [if_pos hG1] at h
-        cases hFindX : program.findBlock? xLabel with
-        | none => simp [hFindX] at h
-        | some x =>
-            simp only [hFindX, Bind.bind, Option.bind] at h
-            cases hSplit : splitTrailingPush? a.body with
-            | none => simp [hSplit] at h
-            | some triple =>
-                rcases triple with ⟨prefA, v, metaA⟩
-                simp only [hSplit] at h
+      cases hSplit : splitTrailingPush? a.body with
+      | none => simp [hSplit] at h
+      | some triple =>
+          rcases triple with ⟨prefA, v, metaA⟩
+          simp only [hSplit, Bind.bind, Option.bind] at h
+          by_cases hG1 :
+              xLabel ≠ program.entry ∧ a.label ≠ xLabel ∧
+                Peephole.refCount program xLabel = 1
+          · rw [if_pos hG1] at h
+            cases hFindX : program.findBlock? xLabel with
+            | none => simp [hFindX] at h
+            | some x =>
+                simp only [hFindX] at h
                 cases hPrefT : Block.bodyType? prefA a.input with
                 | none => simp [hPrefT] at h
                 | some rawMid =>
@@ -351,8 +356,8 @@ theorem rawEdge?_parts {program : Program} {a : Block} {spec : EdgeSpec}
                                   · cases h
                         · rw [if_neg hG2] at h
                           cases h
-      · rw [if_neg hG1] at h
-        cases h
+          · rw [if_neg hG1] at h
+            cases h
   | _ => simp [hTerm] at h
 
 theorem unique_jump_pred {program : Program} {a c : Block} {L : Label}
@@ -413,13 +418,27 @@ theorem cleanTgt?_of_cleanSrc? {program : Program} {a x : Block} {spec : EdgeSpe
   obtain ⟨hRawA, _, x0, hFX0, hRX0⟩ := cleanSrc?_parts hSrc
   have hxEq : x0 = x := Option.some.inj (hFX0.symm.trans hFindX)
   subst x0
-  obtain ⟨x1, _, _, hTermA, _, hNeEntry, _, hRef1, hFX1, _⟩ := rawEdge?_parts hRawA
+  obtain ⟨x1, _, _, hTermA, _, hNeEntry, _, hRef1, hFX1, _, _, _, _, _, _, _, hKindSpec⟩ := rawEdge?_parts hRawA
+  have hxEq1 : x1 = x := Option.some.inj (hFX1.symm.trans hFindX)
+  subst x1
+  have hCandX : isCandidateTgt x = true := by
+    unfold isCandidateTgt
+    cases hk : spec.kind with
+    | cancel tailX => rw [hk] at hKindSpec; rw [hKindSpec]
+    | forward =>
+        rw [hk] at hKindSpec
+        cases hXB : x.body with
+        | nil => rfl
+        | cons xi xr =>
+            cases xi with
+            | pop => rfl
+            | _ => dsimp only; rw [← hXB]; exact hKindSpec.1
   have hxLbl : x.label = spec.tgtLabel := by
     unfold Program.findBlock? at hFindX
     have := List.find?_some hFindX; simpa using this
   constructor
   · unfold cleanTgt?
-    rw [hxLbl, if_pos ⟨hNeEntry, hRef1⟩]
+    rw [hxLbl, if_pos ⟨hCandX, hNeEntry, hRef1⟩]
     rw [find?_jump_eq_of_unique hRef1 ha hTermA]
     exact hSrc
   · unfold cleanSrc?
@@ -443,7 +462,7 @@ theorem cleanTgt?_none_of_not_cleanSrc_pred {program : Program} {c x : Block} {L
         have haMem := List.mem_of_find?_eq_some hF
         have haTerm : a.term = .jump L := by
           have := List.find?_some hF; simpa using this
-        have hca := unique_jump_pred hGuard.2 haMem haTerm hc hLC
+        have hca := unique_jump_pred hGuard.2.2 haMem haTerm hc hLC
         subst hca
         exact hNoSrc
   · rfl
@@ -863,10 +882,16 @@ theorem openStep_seamOnce_congr
 
 /-! ## Checked Fail-Open Wrapper & `k`-Step Iteration -/
 
+def hasAnyRawEdge (program : Program) : Bool :=
+  program.blocks.any (fun a => (rawEdge? program a).isSome)
+
 def checkedSeamOnce (program : Program) : Program :=
-  let next := seamOnce program
-  if next.wellTyped? && next.programCounterIndependent? then
-    next
+  if hasAnyRawEdge program then
+    let next := seamOnce program
+    if next.wellTyped? && next.programCounterIndependent? then
+      next
+    else
+      program
   else
     program
 
@@ -874,30 +899,39 @@ def checkedSeamOnce (program : Program) : Program :=
     (checkedSeamOnce program).entry = program.entry := by
   unfold checkedSeamOnce
   dsimp only
-  split <;> rfl
+  split
+  · split <;> rfl
+  · rfl
 
 theorem checkedSeamOnce_wellTyped {program : Program}
     (h : program.WellTyped) :
     (checkedSeamOnce program).WellTyped := by
   unfold checkedSeamOnce
-  by_cases hC : ((seamOnce program).wellTyped? && (seamOnce program).programCounterIndependent?) = true
-  · simp only [hC, if_true]
-    exact Program.wellTyped_of_check ((Bool.and_eq_true _ _).mp hC).1
-  · have hF := Bool.eq_false_of_not_eq_true hC
-    simp [hF, h]
+  by_cases hE : hasAnyRawEdge program = true
+  · rw [if_pos hE]
+    dsimp only
+    by_cases hC : ((seamOnce program).wellTyped? && (seamOnce program).programCounterIndependent?) = true
+    · rw [if_pos hC]
+      exact Program.wellTyped_of_check ((Bool.and_eq_true _ _).mp hC).1
+    · rw [if_neg hC]; exact h
+  · rw [if_neg hE]; exact h
 
 theorem checkedSeamOnce_programCounterIndependent {program : Program}
     (h : program.ProgramCounterIndependent) :
     (checkedSeamOnce program).ProgramCounterIndependent := by
   unfold checkedSeamOnce
-  by_cases hC : ((seamOnce program).wellTyped? && (seamOnce program).programCounterIndependent?) = true
-  · simp only [hC, if_true]
-    exact Program.programCounterIndependent_of_check ((Bool.and_eq_true _ _).mp hC).2
-  · have hF := Bool.eq_false_of_not_eq_true hC
-    simp [hF, h]
+  by_cases hE : hasAnyRawEdge program = true
+  · rw [if_pos hE]
+    dsimp only
+    by_cases hC : ((seamOnce program).wellTyped? && (seamOnce program).programCounterIndependent?) = true
+    · rw [if_pos hC]
+      exact Program.programCounterIndependent_of_check ((Bool.and_eq_true _ _).mp hC).2
+    · rw [if_neg hC]; exact h
+  · rw [if_neg hE]; exact h
 
 def CheckedSeamStepRel (program : Program) (label : Label) (st1 st2 : EVMState) : Prop :=
-  if ((seamOnce program).wellTyped? && (seamOnce program).programCounterIndependent?) = true then
+  if hasAnyRawEdge program = true ∧
+      ((seamOnce program).wellTyped? && (seamOnce program).programCounterIndependent?) = true then
     SeamStepRel program label st1 st2
   else
     SameRuntimeData st1 st2
@@ -930,23 +964,51 @@ theorem openStep_checkedSeamOnce_congr
       (InteractionSemantics.Program.openStep (checkedSeamOnce program) label st2) := by
   unfold CheckedSeamStepRel at hStep
   unfold checkedSeamOnce
-  dsimp only
-  by_cases hC : ((seamOnce program).wellTyped? && (seamOnce program).programCounterIndependent?) = true
-  · simp only [hC, if_true] at hStep ⊢
-    refine Simulation.Interaction.Rel.mono
-      (openStep_seamOnce_congr hTyped hIndependent hStep) ?_
-    intro o1 o2 hO
-    rcases hO with ⟨next, s1, s2, h1, h2, hN⟩ | hTerm
-    · refine Or.inl ⟨next, s1, s2, h1, h2, ?_⟩
-      unfold CheckedSeamStepRel; simp [hC, hN]
-    · exact Or.inr hTerm
-  · have hF := Bool.eq_false_of_not_eq_true hC
-    simp only [hF, Bool.false_eq_true, if_false] at hStep ⊢
+  by_cases hE : hasAnyRawEdge program = true
+  · rw [if_pos hE]
+    dsimp only
+    by_cases hC : ((seamOnce program).wellTyped? && (seamOnce program).programCounterIndependent?) = true
+    · rw [if_pos hC]
+      rw [if_pos ⟨hE, hC⟩] at hStep
+      refine Simulation.Interaction.Rel.mono
+        (openStep_seamOnce_congr hTyped hIndependent hStep) ?_
+      intro o1 o2 hO
+      rcases hO with ⟨next, s1, s2, h1, h2, hN⟩ | hTerm
+      · refine Or.inl ⟨next, s1, s2, h1, h2, ?_⟩
+        unfold CheckedSeamStepRel; rw [if_pos ⟨hE, hC⟩]; exact hN
+      · exact Or.inr hTerm
+    · rw [if_neg hC]
+      have hNot : ¬(hasAnyRawEdge program = true ∧
+          ((seamOnce program).wellTyped? && (seamOnce program).programCounterIndependent?) = true) :=
+        fun h => hC h.2
+      rw [if_neg hNot] at hStep
+      refine Simulation.Interaction.Rel.mono
+        (InteractionCongruence.Program.openStep_runtimeRel hTyped hIndependent hStep) ?_
+      intro o1 o2 hR
+      cases o1 with
+      | error _ => exact Or.inr ⟨hR, by simp⟩
+      | ok v1 =>
+          cases v1 with
+          | jump next s1 =>
+              cases hR with
+              | ok hOut =>
+                  cases hOut with
+                  | jump _ hS12 =>
+                      rename_i s2
+                      refine Or.inl ⟨next, s1, s2, rfl, rfl, ?_⟩
+                      unfold CheckedSeamStepRel; rw [if_neg hNot]; exact hS12
+          | fallthrough _ | returnDispatch _ | halt _ _ | invalid _ =>
+              exact Or.inr ⟨hR, by simp⟩
+  · rw [if_neg hE]
+    have hNot : ¬(hasAnyRawEdge program = true ∧
+        ((seamOnce program).wellTyped? && (seamOnce program).programCounterIndependent?) = true) :=
+      fun h => hE h.1
+    rw [if_neg hNot] at hStep
     refine Simulation.Interaction.Rel.mono
       (InteractionCongruence.Program.openStep_runtimeRel hTyped hIndependent hStep) ?_
     intro o1 o2 hR
     cases o1 with
-    | error e1 => exact Or.inr ⟨hR, by simp⟩
+    | error _ => exact Or.inr ⟨hR, by simp⟩
     | ok v1 =>
         cases v1 with
         | jump next s1 =>
@@ -956,7 +1018,7 @@ theorem openStep_checkedSeamOnce_congr
                 | jump _ hS12 =>
                     rename_i s2
                     refine Or.inl ⟨next, s1, s2, rfl, rfl, ?_⟩
-                    unfold CheckedSeamStepRel; simp [hF, hS12]
+                    unfold CheckedSeamStepRel; rw [if_neg hNot]; exact hS12
         | fallthrough _ | returnDispatch _ | halt _ _ | invalid _ =>
             exact Or.inr ⟨hR, by simp⟩
 
