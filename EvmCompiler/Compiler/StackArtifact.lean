@@ -13,6 +13,9 @@ import EvmCompiler.TypedCfg.PeepholeSeamCancel
 import EvmCompiler.TypedCfg.PeepholeSeamCancelEff
 import EvmCompiler.TypedCfg.ShuffleCanonChain
 import EvmCompiler.TypedCfg.BlockReorderCanon
+import EvmCompiler.TypedCfg.ConstTrueBranch
+import EvmCompiler.TypedCfg.VirtualStackCanon
+import EvmCompiler.TypedCfg.PostVirtualCleanup
 import EvmCompiler.Assembly.Bytecode
 
 namespace EvmCompiler
@@ -35,16 +38,128 @@ structure Artifact where
   cfg : TypedCfg.Program
   certified : TypedCfg.Program.CertifiedArtifact
   target : Assembly.TargetProgram
+  useOpt : Bool := true
+
+abbrev reorderedProgram (cfg : TypedCfg.Program) : TypedCfg.Program :=
+  TypedCfg.ConstTrueBranch.optimizedProgram
+    (TypedCfg.ShuffleCanon.chainCanonProgram
+      (TypedCfg.Peephole.seamCancelProgramEff
+        (TypedCfg.Peephole.peepholeProgram
+          (TypedCfg.Peephole.normalizeProgram cfg))))
+
+abbrev virtualProgramMode (useOpt : Bool) (cfg : TypedCfg.Program) : TypedCfg.Program :=
+  TypedCfg.PostVirtualCleanup.fullVirtualTransformMode useOpt (reorderedProgram cfg)
+
+abbrev virtualProgram (cfg : TypedCfg.Program) : TypedCfg.Program :=
+  virtualProgramMode true cfg
+
+/--
+Fail-open gate for the virtual-stack layer, parameterized by `useOpt`
+(`true` = full optimization pipeline, `false` = PR #29 baseline pipeline).
+-/
+def virtualCertifiedModeFrom? (useOpt : Bool) (rp : TypedCfg.Program) :
+    Option TypedCfg.Program.CertifiedArtifact := do
+  let vp := TypedCfg.PostVirtualCleanup.fullVirtualTransformMode useOpt rp
+  let candidate ← vp.compileCertified?
+  if vp.programCounterIndependent? then
+    pure ()
+  else
+    none
+  if decide
+      (TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget vp ≤
+        TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget rp) then
+    some candidate
+  else
+    none
+
+def virtualCertifiedMode? (useOpt : Bool) (cfg : TypedCfg.Program) :
+    Option TypedCfg.Program.CertifiedArtifact :=
+  virtualCertifiedModeFrom? useOpt (reorderedProgram cfg)
+
+abbrev virtualCertified? (cfg : TypedCfg.Program) :
+    Option TypedCfg.Program.CertifiedArtifact :=
+  virtualCertifiedMode? true cfg
+
+theorem virtualCertifiedMode?_parts
+    {useOpt : Bool}
+    {cfg : TypedCfg.Program}
+    {artifact : TypedCfg.Program.CertifiedArtifact}
+    (hChoice : virtualCertifiedMode? useOpt cfg = some artifact) :
+    (virtualProgramMode useOpt cfg).compileCertified? = some artifact ∧
+      (virtualProgramMode useOpt cfg).ProgramCounterIndependent ∧
+      TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+          (virtualProgramMode useOpt cfg) ≤
+        TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+          (reorderedProgram cfg) := by
+  unfold virtualCertifiedMode? virtualCertifiedModeFrom? at hChoice
+  dsimp only at hChoice
+  change (do
+    let candidate ← (virtualProgramMode useOpt cfg).compileCertified?
+    if (virtualProgramMode useOpt cfg).programCounterIndependent? then
+      pure ()
+    else
+      none
+    if decide
+        (TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+            (virtualProgramMode useOpt cfg) ≤
+          TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+            (reorderedProgram cfg)) then
+      some candidate
+    else
+      none) = some artifact at hChoice
+  cases hCompile :
+      (virtualProgramMode useOpt cfg).compileCertified? with
+  | none =>
+      simp [hCompile] at hChoice
+  | some candidate =>
+      simp only [hCompile, Option.bind_some] at hChoice
+      by_cases hIndependent :
+          (virtualProgramMode useOpt cfg).programCounterIndependent? = true
+      · simp only [hIndependent, if_true, pure_bind] at hChoice
+        by_cases hFuel :
+            decide
+                (TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+                    (virtualProgramMode useOpt cfg) ≤
+                  TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+                    (reorderedProgram cfg)) =
+              true
+        · simp only [hFuel, if_true, Option.some.injEq] at hChoice
+          simp at hChoice
+          subst artifact
+          exact
+            ⟨rfl,
+              TypedCfg.Program.programCounterIndependent_of_check
+                hIndependent,
+              of_decide_eq_true hFuel⟩
+        · have hFuelFalse :
+              decide
+                  (TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+                      (virtualProgramMode useOpt cfg) ≤
+                    TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+                      (reorderedProgram cfg)) =
+                false :=
+            Bool.eq_false_of_not_eq_true hFuel
+          simp [hFuelFalse] at hChoice
+      · have hIndependentFalse :
+            (virtualProgramMode useOpt cfg).programCounterIndependent? = false :=
+          Bool.eq_false_of_not_eq_true hIndependent
+        simp [hIndependentFalse] at hChoice
+
+theorem virtualCertified?_parts
+    {cfg : TypedCfg.Program}
+    {artifact : TypedCfg.Program.CertifiedArtifact}
+    (hChoice : virtualCertified? cfg = some artifact) :
+    (virtualProgram cfg).compileCertified? = some artifact ∧
+      (virtualProgram cfg).ProgramCounterIndependent ∧
+      TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+          (virtualProgram cfg) ≤
+        TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+          (reorderedProgram cfg) :=
+  virtualCertifiedMode?_parts (useOpt := true) hChoice
 
 /-- The certified artifact chosen for a generated CFG under the chain-canon +
-block-reorder splice (design (ii), fail-open on savings): the seam-cancelled
-corrected program `Q` always lowers (its certificate `qc` is retained); the
-chain-canonicalised `chainCanonProgram Q` is taken whenever it *also* lowers
-(certificate `cc`); and the block-reordered `reorderProgram (chainCanonProgram Q)`
-is taken on top of `cc` whenever *it* lowers, falling back to `cc` (then to `qc`)
-otherwise.  Each layer can only be entered when the layer beneath it lowered, so
-the chosen certificate can never regress below the shipped seam path. -/
-def CertifiedChoice (cfg : TypedCfg.Program)
+block-reorder + virtual-stack splice (parameterized by `useOpt : Bool`). -/
+def CertifiedChoiceMode (useOpt : Bool) (cfg : TypedCfg.Program)
     (certified : TypedCfg.Program.CertifiedArtifact) : Prop :=
   ∃ qc,
     (TypedCfg.Peephole.seamCancelProgramEff
@@ -53,16 +168,17 @@ def CertifiedChoice (cfg : TypedCfg.Program)
       certified =
         ((TypedCfg.ShuffleCanon.chainCanonProgram
           (TypedCfg.Peephole.seamCancelProgramEff
-            (TypedCfg.Peephole.peepholeProgram
-              (TypedCfg.Peephole.normalizeProgram cfg)))).compileCertified?).elim qc
+              (TypedCfg.Peephole.peepholeProgram
+                (TypedCfg.Peephole.normalizeProgram cfg)))).compileCertified?).elim qc
           (fun cc =>
-            ((TypedCfg.BlockReorder.reorderProgram
-              (TypedCfg.ShuffleCanon.chainCanonProgram
-                (TypedCfg.Peephole.seamCancelProgramEff
-                  (TypedCfg.Peephole.peepholeProgram
-                    (TypedCfg.Peephole.normalizeProgram cfg))))).compileCertified?).getD cc)
+            ((reorderedProgram cfg).compileCertified?).elim cc
+              (fun rc => (virtualCertifiedMode? useOpt cfg).getD rc))
 
-def compile? (source : Functions.Program) : Option Artifact := do
+abbrev CertifiedChoice (cfg : TypedCfg.Program)
+    (certified : TypedCfg.Program.CertifiedArtifact) : Prop :=
+  CertifiedChoiceMode true cfg certified
+
+def compileMode? (useOpt : Bool) (source : Functions.Program) : Option Artifact := do
   if Functions.SourceAcceptedCheck.Program.sourceAccepted? source then
     pure ()
   else
@@ -88,26 +204,23 @@ def compile? (source : Functions.Program) : Option Artifact := do
     pure ()
   else
     none
-  let qcertified ←
-    (TypedCfg.Peephole.seamCancelProgramEff
+  let sc :=
+    TypedCfg.Peephole.seamCancelProgramEff
       (TypedCfg.Peephole.peepholeProgram
-        (TypedCfg.Peephole.normalizeProgram cfg))).compileCertified?
+        (TypedCfg.Peephole.normalizeProgram cfg))
+  let qcertified ← sc.compileCertified?
+  let ccProg := TypedCfg.ShuffleCanon.chainCanonProgram sc
   let certified :=
-    ((TypedCfg.ShuffleCanon.chainCanonProgram
-      (TypedCfg.Peephole.seamCancelProgramEff
-        (TypedCfg.Peephole.peepholeProgram
-          (TypedCfg.Peephole.normalizeProgram cfg)))).compileCertified?).elim qcertified
+    (ccProg.compileCertified?).elim qcertified
       (fun cc =>
-        ((TypedCfg.BlockReorder.reorderProgram
-          (TypedCfg.ShuffleCanon.chainCanonProgram
-            (TypedCfg.Peephole.seamCancelProgramEff
-              (TypedCfg.Peephole.peepholeProgram
-                (TypedCfg.Peephole.normalizeProgram cfg))))).compileCertified?).getD cc)
+        let rp := TypedCfg.ConstTrueBranch.optimizedProgram ccProg
+        (rp.compileCertified?).elim cc
+          (fun rc => (virtualCertifiedModeFrom? useOpt rp).getD rc))
   let target ← Assembly.compileExecutable? certified.target
   if Assembly.Bytecode.targetFitsDecodeWindow? target then
     if Functions.OpenSupportCheck.Program.openSupported? source then
       if Functions.OpenSupportCheck.Program.openSupported? normalized then
-        some { normalized, locals, expressions, entryShapes, cfg, certified, target }
+        some { normalized, locals, expressions, entryShapes, cfg, certified, target, useOpt }
       else
         none
     else
@@ -115,9 +228,90 @@ def compile? (source : Functions.Program) : Option Artifact := do
   else
     none
 
-theorem compile?_parts
-    {source : Functions.Program} {artifact : Artifact}
-    (hCompile : compile? source = some artifact) :
+def compile? (source : Functions.Program) : Option Artifact :=
+  compileMode? true source
+
+theorem compileMode?_useOpt
+    {useOpt : Bool} {source : Functions.Program} {artifact : Artifact}
+    (hCompile : compileMode? useOpt source = some artifact) :
+    artifact.useOpt = useOpt := by
+  unfold compileMode? at hCompile
+  by_cases h1 : Functions.SourceAcceptedCheck.Program.sourceAccepted? source = true
+  · simp only [h1, if_true, pure_bind] at hCompile
+    by_cases h2 :
+        Functions.SourceAcceptedCheck.Program.sourceAccepted?
+          (Functions.StackPressureNormalization.Program.normalize source) = true
+    · simp only [h2, if_true, pure_bind] at hCompile
+      cases hL : Functions.StackLowering.lowerProgram?
+          (Functions.StackPressureNormalization.Program.normalize source) with
+      | none => simp [hL] at hCompile
+      | some locals =>
+          cases hE : Locals.Program.toExpressions? locals with
+          | none => simp [hL, hE] at hCompile
+          | some expressions =>
+              by_cases hW : Structured.SourceAcceptedCheck.Program.wf? expressions.toStructured = true
+              · simp [hL, hE, hW] at hCompile
+                cases hG : Structured.TypedCfgCompiler.artifactWithProcEntryShapes? expressions.toStructured [] with
+                | none => simp [hG] at hCompile
+                | some generated =>
+                    simp [hG] at hCompile
+                    by_cases hI : generated.cfg.programCounterIndependent? = true
+                    · simp [hI] at hCompile
+                      cases hQ : (TypedCfg.Peephole.seamCancelProgramEff
+                          (TypedCfg.Peephole.peepholeProgram
+                            (TypedCfg.Peephole.normalizeProgram generated.cfg))).compileCertified? with
+                      | none => simp [hQ] at hCompile
+                      | some qc =>
+                          simp [hQ] at hCompile
+                          set certified :=
+                            ((TypedCfg.ShuffleCanon.chainCanonProgram
+                              (TypedCfg.Peephole.seamCancelProgramEff
+                                (TypedCfg.Peephole.peepholeProgram
+                                  (TypedCfg.Peephole.normalizeProgram
+                                    generated.cfg)))).compileCertified?).elim qc
+                              (fun cc =>
+                                ((reorderedProgram generated.cfg).compileCertified?).elim cc
+                                  (fun rc =>
+                                    (virtualCertifiedMode? useOpt generated.cfg).getD rc))
+                          change (do
+                            let target ← Assembly.compileExecutable? certified.target
+                            if Assembly.Bytecode.targetFitsDecodeWindow? target then
+                              if Functions.OpenSupportCheck.Program.openSupported? source then
+                                if Functions.OpenSupportCheck.Program.openSupported?
+                                    (Functions.StackPressureNormalization.Program.normalize source) then
+                                  some { normalized := Functions.StackPressureNormalization.Program.normalize source
+                                         locals := locals
+                                         expressions := expressions
+                                         entryShapes := []
+                                         cfg := generated.cfg
+                                         certified := certified
+                                         target := target
+                                         useOpt := useOpt }
+                                else none
+                              else none
+                            else none) = some artifact at hCompile
+                          cases hT : Assembly.compileExecutable? certified.target with
+                          | none => simp [hT] at hCompile
+                          | some target =>
+                              simp [hT] at hCompile
+                              by_cases hWindow : Assembly.Bytecode.targetFitsDecodeWindow? target = true
+                              · by_cases hSupported : Functions.OpenSupportCheck.Program.openSupported? source = true
+                                · by_cases hNormSupp :
+                                      Functions.OpenSupportCheck.Program.openSupported?
+                                        (Functions.StackPressureNormalization.Program.normalize source) = true
+                                  · simp [hWindow, hSupported, hNormSupp] at hCompile
+                                    cases hCompile; rfl
+                                  · simp [hWindow, hSupported, hNormSupp] at hCompile
+                                · simp [hWindow, hSupported] at hCompile
+                              · simp [hWindow] at hCompile
+                    · simp [hI] at hCompile
+              · simp [hL, hE, hW] at hCompile
+    · simp [h2] at hCompile
+  · simp [h1] at hCompile
+
+theorem compileMode?_parts
+    {useOpt : Bool} {source : Functions.Program} {artifact : Artifact}
+    (hCompile : compileMode? useOpt source = some artifact) :
     artifact.normalized =
         Functions.StackPressureNormalization.Program.normalize source ∧
       Functions.InteractionSemantics.Program.OpenSupported source ∧
@@ -134,7 +328,7 @@ theorem compile?_parts
         some artifact.cfg ∧
       artifact.cfg.WellTyped ∧
       artifact.cfg.ProgramCounterIndependent ∧
-      CertifiedChoice artifact.cfg artifact.certified ∧
+      CertifiedChoiceMode useOpt artifact.cfg artifact.certified ∧
       Assembly.compileExecutable? artifact.certified.target =
         some artifact.target ∧
       Assembly.Bytecode.TargetFitsDecodeWindow artifact.target ∧
@@ -146,7 +340,7 @@ theorem compile?_parts
     have hFalse :
         Functions.SourceAcceptedCheck.Program.sourceAccepted? source = false :=
       Bool.eq_false_of_not_eq_true hNot
-    simp [compile?, hFalse] at hCompile
+    simp [compileMode?, hFalse] at hCompile
   have hSourceAccepted : source.SourceAccepted :=
     Functions.SourceAcceptedCheck.Program.sourceAccepted_of_check
       hSourceAcceptedCheck
@@ -159,12 +353,12 @@ theorem compile?_parts
         Functions.SourceAcceptedCheck.Program.sourceAccepted?
             (Functions.StackPressureNormalization.Program.normalize source) =
           false := Bool.eq_false_of_not_eq_true hNot
-    simp [compile?, hSourceAcceptedCheck, hFalse] at hCompile
+    simp [compileMode?, hSourceAcceptedCheck, hFalse] at hCompile
   have hNormalizedAccepted :
       (Functions.StackPressureNormalization.Program.normalize source).SourceAccepted :=
     Functions.SourceAcceptedCheck.Program.sourceAccepted_of_check
       hNormalizedAcceptedCheck
-  unfold compile? at hCompile
+  unfold compileMode? at hCompile
   simp only [hSourceAcceptedCheck, hNormalizedAcceptedCheck, if_true,
     pure_bind] at hCompile
   cases hLocals : Functions.StackLowering.lowerProgram?
@@ -202,13 +396,27 @@ theorem compile?_parts
                               (TypedCfg.Peephole.normalizeProgram
                                 generated.cfg)))).compileCertified?).elim qc
                           (fun cc =>
-                            ((TypedCfg.BlockReorder.reorderProgram
-                              (TypedCfg.ShuffleCanon.chainCanonProgram
-                                (TypedCfg.Peephole.seamCancelProgramEff
-                                  (TypedCfg.Peephole.peepholeProgram
-                                    (TypedCfg.Peephole.normalizeProgram
-                                      generated.cfg))))).compileCertified?).getD cc)
+                            ((reorderedProgram generated.cfg).compileCertified?).elim cc
+                              (fun rc =>
+                                (virtualCertifiedMode? useOpt generated.cfg).getD rc))
                           with hCertifiedDef
+                      change (do
+                        let target ← Assembly.compileExecutable? certified.target
+                        if Assembly.Bytecode.targetFitsDecodeWindow? target then
+                          if Functions.OpenSupportCheck.Program.openSupported? source then
+                            if Functions.OpenSupportCheck.Program.openSupported?
+                                (Functions.StackPressureNormalization.Program.normalize source) then
+                              some { normalized := Functions.StackPressureNormalization.Program.normalize source
+                                     locals := locals
+                                     expressions := expressions
+                                     entryShapes := []
+                                     cfg := generated.cfg
+                                     certified := certified
+                                     target := target
+                                     useOpt := useOpt }
+                            else none
+                          else none
+                        else none) = some artifact at hCompile
                       cases hTarget :
                           Assembly.compileExecutable? certified.target with
                       | none => simp [hTarget] at hCompile
@@ -257,82 +465,153 @@ theorem compile?_parts
                 · simp [hIndependent] at hCompile
           · simp [hLocals, hExpressions, hWF] at hCompile
 
+theorem compile?_parts
+    {source : Functions.Program} {artifact : Artifact}
+    (hCompile : compile? source = some artifact) :
+    artifact.normalized =
+        Functions.StackPressureNormalization.Program.normalize source ∧
+      Functions.InteractionSemantics.Program.OpenSupported source ∧
+      Functions.InteractionSemantics.Program.OpenSupported
+        artifact.normalized ∧
+      Functions.StackLowering.lowerProgram? artifact.normalized =
+        some artifact.locals ∧
+      Locals.Program.toExpressions? artifact.locals =
+        some artifact.expressions ∧
+      artifact.expressions.toStructured.WF ∧
+      artifact.entryShapes = [] ∧
+      Structured.TypedCfgCompiler.generateWithProcEntryShapes?
+          artifact.expressions.toStructured artifact.entryShapes =
+        some artifact.cfg ∧
+      artifact.cfg.WellTyped ∧
+      artifact.cfg.ProgramCounterIndependent ∧
+      CertifiedChoice artifact.cfg artifact.certified ∧
+      Assembly.compileExecutable? artifact.certified.target =
+        some artifact.target ∧
+      Assembly.Bytecode.TargetFitsDecodeWindow artifact.target ∧
+      artifact.normalized.SourceAccepted ∧
+      source.SourceAccepted :=
+  compileMode?_parts (useOpt := true) hCompile
+
+theorem compileMode?_sourceWF
+    {useOpt : Bool} {source : Functions.Program} {artifact : Artifact}
+    (hCompile : compileMode? useOpt source = some artifact) :
+    artifact.expressions.toStructured.WF :=
+  (compileMode?_parts hCompile).2.2.2.2.2.1
+
 theorem compile?_sourceWF
     {source : Functions.Program} {artifact : Artifact}
     (hCompile : compile? source = some artifact) :
-    artifact.expressions.toStructured.WF := by
-  obtain ⟨_hNormalized, _hSupported, _hNormalizedSupported, _hLower,
-      _hExpressions, hSourceWF, _hShapes, _hGenerate, _hWellTyped,
-      _hIndependent, _hCertified, _hTarget, _hWindow,
-      _hNormalizedAccepted, _hSourceAccepted⟩ :=
-    compile?_parts hCompile
-  exact hSourceWF
+    artifact.expressions.toStructured.WF :=
+  compileMode?_sourceWF (useOpt := true) hCompile
+
+theorem compileMode?_openSupported
+    {useOpt : Bool} {source : Functions.Program} {artifact : Artifact}
+    (hCompile : compileMode? useOpt source = some artifact) :
+    Functions.InteractionSemantics.Program.OpenSupported source :=
+  (compileMode?_parts hCompile).2.1
 
 theorem compile?_openSupported
     {source : Functions.Program} {artifact : Artifact}
     (hCompile : compile? source = some artifact) :
     Functions.InteractionSemantics.Program.OpenSupported source :=
-  (compile?_parts hCompile).2.1
+  compileMode?_openSupported (useOpt := true) hCompile
+
+theorem compileMode?_normalizedOpenSupported
+    {useOpt : Bool} {source : Functions.Program} {artifact : Artifact}
+    (hCompile : compileMode? useOpt source = some artifact) :
+    Functions.InteractionSemantics.Program.OpenSupported artifact.normalized :=
+  (compileMode?_parts hCompile).2.2.1
 
 theorem compile?_normalizedOpenSupported
     {source : Functions.Program} {artifact : Artifact}
     (hCompile : compile? source = some artifact) :
     Functions.InteractionSemantics.Program.OpenSupported artifact.normalized :=
-  (compile?_parts hCompile).2.2.1
+  compileMode?_normalizedOpenSupported (useOpt := true) hCompile
 
-theorem compile?_frameSafe
-    {source : Functions.Program} {artifact : Artifact}
-    (_hCompile : compile? source = some artifact) :
+theorem compileMode?_frameSafe
+    {useOpt : Bool} {source : Functions.Program} {artifact : Artifact}
+    (_hCompile : compileMode? useOpt source = some artifact) :
     artifact.expressions.toStructured.FrameSafe :=
   Structured.Program.frameSafe artifact.expressions.toStructured
 
-theorem compile?_assembly
+theorem compile?_frameSafe
     {source : Functions.Program} {artifact : Artifact}
     (hCompile : compile? source = some artifact) :
+    artifact.expressions.toStructured.FrameSafe :=
+  compileMode?_frameSafe (useOpt := true) hCompile
+
+theorem compileMode?_assembly
+    {useOpt : Bool} {source : Functions.Program} {artifact : Artifact}
+    (hCompile : compileMode? useOpt source = some artifact) :
     Assembly.compile? artifact.certified.target = some artifact.target := by
   obtain ⟨_hNormalized, _hSupported, _hNormalizedSupported, _hLower,
       _hExpressions, _hSourceWF, _hShapes, _hGenerate, _hWellTyped,
       _hIndependent, _hCertified, hTarget, _hWindow,
       _hNormalizedAccepted, _hSourceAccepted⟩ :=
-    compile?_parts hCompile
+    compileMode?_parts hCompile
   rw [← Assembly.compileExecutable?_eq_compile?]
   exact hTarget
 
-theorem compile?_decodingCorrect
+theorem compile?_assembly
     {source : Functions.Program} {artifact : Artifact}
     (hCompile : compile? source = some artifact) :
+    Assembly.compile? artifact.certified.target = some artifact.target :=
+  compileMode?_assembly (useOpt := true) hCompile
+
+theorem compileMode?_decodingCorrect
+    {useOpt : Bool} {source : Functions.Program} {artifact : Artifact}
+    (hCompile : compileMode? useOpt source = some artifact) :
     Assembly.Bytecode.DecodingCorrect artifact.target
       (Assembly.Bytecode.encodeTarget artifact.target) := by
-  have hAssembly := compile?_assembly hCompile
+  have hAssembly := compileMode?_assembly hCompile
   obtain ⟨_hNormalized, _hSupported, _hNormalizedSupported, _hLower,
       _hExpressions, _hSourceWF, _hShapes, _hGenerate, _hWellTyped,
       _hIndependent, _hCertified, _hTarget, hWindow,
       _hNormalizedAccepted, _hSourceAccepted⟩ :=
-    compile?_parts hCompile
+    compileMode?_parts hCompile
   exact
     { decodes :=
         Assembly.Bytecode.compile_decode_correct hAssembly
           (Assembly.Bytecode.compile_decodeSafety hAssembly hWindow) }
 
-theorem compile?_sourceAccepted
+theorem compile?_decodingCorrect
     {source : Functions.Program} {artifact : Artifact}
     (hCompile : compile? source = some artifact) :
+    Assembly.Bytecode.DecodingCorrect artifact.target
+      (Assembly.Bytecode.encodeTarget artifact.target) :=
+  compileMode?_decodingCorrect (useOpt := true) hCompile
+
+theorem compileMode?_sourceAccepted
+    {useOpt : Bool} {source : Functions.Program} {artifact : Artifact}
+    (hCompile : compileMode? useOpt source = some artifact) :
     source.SourceAccepted := by
   obtain ⟨_hNormalized, _hSupported, _hNormalizedSupported, _hLower,
       _hExpressions, _hSourceWF, _hShapes, _hGenerate, _hWellTyped,
       _hIndependent, _hCertified, _hTarget, _hWindow,
-      _hNormalizedAccepted, hSourceAccepted⟩ := compile?_parts hCompile
+      _hNormalizedAccepted, hSourceAccepted⟩ := compileMode?_parts hCompile
   exact hSourceAccepted
 
-theorem compile?_normalizedSourceAccepted
+theorem compile?_sourceAccepted
     {source : Functions.Program} {artifact : Artifact}
     (hCompile : compile? source = some artifact) :
+    source.SourceAccepted :=
+  compileMode?_sourceAccepted (useOpt := true) hCompile
+
+theorem compileMode?_normalizedSourceAccepted
+    {useOpt : Bool} {source : Functions.Program} {artifact : Artifact}
+    (hCompile : compileMode? useOpt source = some artifact) :
     artifact.normalized.SourceAccepted := by
   obtain ⟨_hNormalized, _hSupported, _hNormalizedSupported, _hLower,
       _hExpressions, _hSourceWF, _hShapes, _hGenerate, _hWellTyped,
       _hIndependent, _hCertified, _hTarget, _hWindow,
-      hNormalizedAccepted, _hSourceAccepted⟩ := compile?_parts hCompile
+      hNormalizedAccepted, _hSourceAccepted⟩ := compileMode?_parts hCompile
   exact hNormalizedAccepted
+
+theorem compile?_normalizedSourceAccepted
+    {source : Functions.Program} {artifact : Artifact}
+    (hCompile : compile? source = some artifact) :
+    artifact.normalized.SourceAccepted :=
+  compileMode?_normalizedSourceAccepted (useOpt := true) hCompile
 
 end StackArtifact
 end Compiler

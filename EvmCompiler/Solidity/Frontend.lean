@@ -4,6 +4,8 @@ import EvmCompiler.Objects.Layout
 import EvmCompiler.Compiler.StackArtifact
 import EvmCompiler.Assembly.Bytecode
 import EvmCompiler.Assembly.Compact
+import EvmCompiler.Assembly.StackHeadroom
+import EvmCompiler.Assembly.MachineBlockDedup
 import EvmCompiler.Solidus.Frontend
 
 namespace EvmCompiler
@@ -3263,6 +3265,23 @@ def isMetadata? (dataSections : List DataSection) : ObjectItemRef → Bool
       | none => false
   | .object _ => false
 
+/-- A data section carrying no name.
+
+Yul's `dataoffset`/`datasize` builtins address a payload chunk *by name*, so a
+nameless section is unaddressable: `DataSection.namedSizeEntry?` and
+`namedOffsetEntryFromNat?` both return `none` for it, and it therefore
+contributes to no layout entry, no size entry and no offset entry.  Nothing in
+the emitted code can refer to its contents.
+
+solc emits exactly one such section per object -- the trailing CBOR metadata
+blob (`a264…64736f6c6343…0033`, 53 bytes).  It is inert payload. -/
+def isUnnamedData? (dataSections : List DataSection) : ObjectItemRef → Bool
+  | .data index =>
+      match dataSections[index]? with
+      | some dataSection => dataSection.name?.isNone
+      | none => false
+  | .object _ => false
+
 def payloadSize? (dataSections : List DataSection)
     (objectImages : List ObjectImage) : ObjectItemRef → Option Nat
   | .data index => do
@@ -3298,6 +3317,22 @@ def moveMetadataLast (dataSections : List DataSection)
     (items : List ObjectItemRef) : List ObjectItemRef :=
   items.filter (fun item => !item.isMetadata? dataSections) ++
     items.filter (fun item => item.isMetadata? dataSections)
+
+/-- Drop the unaddressable (nameless) data sections from a payload item list.
+
+Every consumer of the item list -- `payloadBytes?`, `payloadSize?`,
+`objectLayoutEntriesFromNat?`, `dataSizeEntries?`, `dataOffsetEntriesFromNat?`
+and `immutableReferenceEntriesFromNat?` -- walks the *same* list and derives its
+offsets by accumulating `payloadSize?` along it.  Filtering here therefore keeps
+bytes, layout, sizes, offsets and immutable windows mutually consistent by
+construction: a dropped section is absent from the payload and from every
+offset accumulation alike.
+
+Only nameless sections are dropped, so no `dataoffset`/`datasize` can lose its
+referent (see `isUnnamedData?`), and object items are never touched. -/
+def dropUnnamedData (dataSections : List DataSection)
+    (items : List ObjectItemRef) : List ObjectItemRef :=
+  items.filter (fun item => !item.isUnnamedData? dataSections)
 
 def objectLayoutEntriesFromNat? (dataSections : List DataSection)
     (objectImages : List ObjectImage) :
@@ -3383,7 +3418,8 @@ def payloadItems? (object : Object) (_objectImages : List ObjectImage) :
   let expected := object.defaultItems
   let items := object.effectiveItems
   if ObjectItemRef.List.validFor? expected items then
-    some (ObjectItemRef.List.moveMetadataLast object.data items)
+    some (ObjectItemRef.List.dropUnnamedData object.data
+      (ObjectItemRef.List.moveMetadataLast object.data items))
   else
     none
 
@@ -3770,11 +3806,25 @@ structure ImmutablePushPlan where
   pinnedPushPcs : List Nat
   markerTarget? : Option Assembly.Program
 
+/--
+Logical Assembly program passed to the compact encoder.
+
+All objects use the checked, fail-open fixed-point machine-block deduplicator.
+For immutable-bearing objects, the marker compile is optimized independently
+and the existing immutable patch gate accepts only identical instruction
+shapes.
+-/
+def compactAssembly (_object : Object)
+    (compiled : Compiler.StackArtifact.Artifact) : Assembly.Program :=
+  Assembly.MachineBlockDedup.fixedPointOptimizeMode compiled.useOpt
+    compiled.certified.metadata.entry compiled.certified.target
+
 /-- Compute the physical push sites whose compact width must remain stable when
 Solidity patches immutable values. The marker program is produced by the same
-checked frontend and stack allocator; the Assembly owner accepts pins only
-when both prepared programs have identical instruction shape. -/
-def immutablePushPlanFor? (object : Object)
+checked frontend and stack allocator under the same whole-object `useOpt` mode;
+the Assembly owner accepts pins only when both prepared programs have identical
+instruction shape. -/
+def immutablePushPlanForMode? (useOpt : Bool) (object : Object)
     (context : ObjectBuiltinContext) (actual : Assembly.Program) :
     Option ImmutablePushPlan :=
   let immutableNames := object.loadImmutableNames
@@ -3791,12 +3841,20 @@ def immutablePushPlanFor? (object : Object)
         let resolved ← object.resolveObjectBuiltinsIn? markerContext
         let ordered ← resolved.toSolcYulOrderedProgram?
         let lower ← ordered.toObjects?
-        let compiled ← Compiler.StackArtifact.compile? lower.toFunctions
+        let compiled ← Compiler.StackArtifact.compileMode? useOpt lower.toFunctions
+        let markerTarget :=
+          Assembly.MachineBlockDedup.fixedPointOptimizeMode useOpt
+            compiled.certified.metadata.entry compiled.certified.target
         let pinnedPushPcs ← Assembly.Compact.differingPushPcs?
-          actual compiled.certified.target
+          actual markerTarget
         some
           { pinnedPushPcs := pinnedPushPcs
-            markerTarget? := some compiled.certified.target }
+            markerTarget? := some markerTarget }
+
+def immutablePushPlanFor? (object : Object)
+    (context : ObjectBuiltinContext) (actual : Assembly.Program) :
+    Option ImmutablePushPlan :=
+  object.immutablePushPlanForMode? true context actual
 
 def verifiedCodeSentinel : List UInt8 :=
   Assembly.Compact.encodeInstr (.prim .invalid)
@@ -3859,40 +3917,123 @@ def immutablePatchChecked? (object : Object)
             context.immutableValues ==
           bytes
 
-def compileVerifiedStackCodeArtifactIn? (object : Object)
+def optExtraGates (useOpt : Bool) (object : Object)
+    (compact : Assembly.Compact.Artifact)
+    (bytes immutableMarkerBytes : List UInt8) : Bool :=
+  if useOpt then
+    let ownRefs :=
+      Bytecode.immutableReferenceEntriesFromCodes bytes immutableMarkerBytes
+        (ImmutableReference.markerEntriesFromNat 0 object.loadImmutableNames)
+    (Assembly.StackHeadroom.mkCert? compact).isSome &&
+      (bytes.length == immutableMarkerBytes.length) &&
+      Bytecode.windowsPairwiseDisjoint? (ownRefs.flatMap Prod.snd)
+  else
+    true
+
+def compileVerifiedStackCodeArtifactModeIn? (useOpt : Bool) (object : Object)
     (context : ObjectBuiltinContext) : Option VerifiedStackCodeArtifact := do
   let resolved ← object.resolveObjectBuiltinsIn? context
   let ordered ← resolved.toSolcYulOrderedProgram?
   let lower ← ordered.toObjects?
-  let compiled ← Compiler.StackArtifact.compile? lower.toFunctions
+  let compiled ← Compiler.StackArtifact.compileMode? useOpt lower.toFunctions
+  let compactSource := object.compactAssembly compiled
   let pushPlan ←
-    object.immutablePushPlanFor? context compiled.certified.target
+    object.immutablePushPlanForMode? useOpt context compactSource
   let compact ←
-    Assembly.Compact.compile? compiled.certified.target pushPlan.pinnedPushPcs
+    Assembly.Compact.compile? compactSource pushPlan.pinnedPushPcs
   let bytes := compact.bytes.toList ++ verifiedCodeSentinel
   let immutableMarkerBytes ← compileImmutableMarkerBytes? pushPlan compact
   if object.immutablePatchChecked? context pushPlan bytes
-      immutableMarkerBytes then
+      immutableMarkerBytes &&
+      optExtraGates useOpt object compact bytes immutableMarkerBytes then
     some
       { resolved, ordered, lower, compiled, compact, bytes,
         immutableMarkerBytes }
   else
     none
 
-theorem compileVerifiedStackCodeArtifactIn?_partsChecked
-    {object : Object} {context : ObjectBuiltinContext}
+/-- Canonical object-level probe context with zero immutable placeholders.
+All placeholder/value compiles of an object share the same `canonicalZeroContext`,
+so `useOptFor` is decided once at the object level (`rfl`-invariant across
+`immutableValues`). -/
+def canonicalZeroContext (object : Object)
+    (context : ObjectBuiltinContext) : ObjectBuiltinContext :=
+  { context with
+    immutableValues := ImmutableReference.zeroEntries object.loadImmutableNames }
+
+def useOptFor (object : Object) (context : ObjectBuiltinContext) : Bool :=
+  (object.compileVerifiedStackCodeArtifactModeIn? true
+    (object.canonicalZeroContext context)).isSome
+
+/-- Whole-object fail-open code compilation: attempts the full optimization
+pipeline (`useOpt = true`) on the canonical zero-placeholder context (reusing
+that compiled artifact directly in the normal zero-placeholder pass with zero
+duplicate work), and if any stage rejects (`StackArtifact`, `Compact`,
+`ImmutablePatch` pairing, `StackHeadroom`, or reference window checks),
+recompiles the entire object (both actual and marker passes) with PR #29's
+exact baseline pipeline (`useOpt = false`). -/
+def compileVerifiedStackCodeArtifactIn? (object : Object)
+    (context : ObjectBuiltinContext) : Option VerifiedStackCodeArtifact :=
+  let zeroVals := ImmutableReference.zeroEntries object.loadImmutableNames
+  let zeroCtx : ObjectBuiltinContext :=
+    { context with immutableValues := zeroVals }
+  match object.compileVerifiedStackCodeArtifactModeIn? true zeroCtx with
+  | some zeroArt =>
+      if _hEq : context.immutableValues = zeroVals then
+        some zeroArt
+      else
+        object.compileVerifiedStackCodeArtifactModeIn? true context
+  | none =>
+      object.compileVerifiedStackCodeArtifactModeIn? false context
+
+theorem compileVerifiedStackCodeArtifactIn?_eq_mode
+    (object : Object) (context : ObjectBuiltinContext) :
+    object.compileVerifiedStackCodeArtifactIn? context =
+      object.compileVerifiedStackCodeArtifactModeIn?
+        (object.useOptFor context) context := by
+  unfold compileVerifiedStackCodeArtifactIn? useOptFor canonicalZeroContext
+  dsimp only
+  cases hZero :
+      object.compileVerifiedStackCodeArtifactModeIn? true
+        { context with
+          immutableValues :=
+            ImmutableReference.zeroEntries object.loadImmutableNames } with
+  | none =>
+      rfl
+  | some zeroArt =>
+      dsimp only [Option.isSome]
+      by_cases hEq :
+          context.immutableValues =
+            ImmutableReference.zeroEntries object.loadImmutableNames
+      · rw [dif_pos hEq]
+        have hCtx :
+            ({ context with
+                immutableValues :=
+                  ImmutableReference.zeroEntries object.loadImmutableNames } :
+              ObjectBuiltinContext) = context := by
+          cases context
+          dsimp only at hEq ⊢
+          subst hEq
+          rfl
+        rw [hCtx] at hZero
+        exact hZero.symm
+      · rw [dif_neg hEq]
+
+theorem compileVerifiedStackCodeArtifactModeIn?_partsChecked
+    {useOpt : Bool} {object : Object} {context : ObjectBuiltinContext}
     {artifact : VerifiedStackCodeArtifact}
-    (hCompile : object.compileVerifiedStackCodeArtifactIn? context =
+    (hCompile : object.compileVerifiedStackCodeArtifactModeIn? useOpt context =
       some artifact) :
     object.resolveObjectBuiltinsIn? context = some artifact.resolved ∧
       artifact.resolved.toSolcYulOrderedProgram? = some artifact.ordered ∧
       artifact.ordered.toObjects? = some artifact.lower ∧
-      Compiler.StackArtifact.compile? artifact.lower.toFunctions =
+      Compiler.StackArtifact.compileMode? useOpt artifact.lower.toFunctions =
         some artifact.compiled ∧
       ∃ pushPlan,
-        object.immutablePushPlanFor? context artifact.compiled.certified.target =
+        object.immutablePushPlanForMode? useOpt context
+            (object.compactAssembly artifact.compiled) =
           some pushPlan ∧
-        Assembly.Compact.compile? artifact.compiled.certified.target
+        Assembly.Compact.compile? (object.compactAssembly artifact.compiled)
             pushPlan.pinnedPushPcs = some artifact.compact ∧
         artifact.bytes =
           artifact.compact.bytes.toList ++ verifiedCodeSentinel ∧
@@ -3900,7 +4041,7 @@ theorem compileVerifiedStackCodeArtifactIn?_partsChecked
           some artifact.immutableMarkerBytes ∧
         object.immutablePatchChecked? context pushPlan artifact.bytes
           artifact.immutableMarkerBytes = true := by
-  unfold compileVerifiedStackCodeArtifactIn? at hCompile
+  unfold compileVerifiedStackCodeArtifactModeIn? at hCompile
   cases hResolved : object.resolveObjectBuiltinsIn? context with
   | none => simp [hResolved] at hCompile
   | some resolved =>
@@ -3911,19 +4052,20 @@ theorem compileVerifiedStackCodeArtifactIn?_partsChecked
           | none => simp [hResolved, hOrdered, hLower] at hCompile
           | some lower =>
               cases hCompiled :
-                  Compiler.StackArtifact.compile? lower.toFunctions with
+                  Compiler.StackArtifact.compileMode? useOpt lower.toFunctions with
               | none =>
                   simp [hResolved, hOrdered, hLower, hCompiled] at hCompile
               | some compiled =>
                   cases hPlan :
-                      object.immutablePushPlanFor? context
-                        compiled.certified.target with
+                      object.immutablePushPlanForMode? useOpt context
+                        (object.compactAssembly compiled) with
                   | none =>
                       simp [hResolved, hOrdered, hLower, hCompiled, hPlan]
                         at hCompile
                   | some pushPlan =>
                       cases hCompact :
-                          Assembly.Compact.compile? compiled.certified.target
+                          Assembly.Compact.compile?
+                            (object.compactAssembly compiled)
                             pushPlan.pinnedPushPcs with
                       | none =>
                           simp [hResolved, hOrdered, hLower, hCompiled, hPlan,
@@ -3937,7 +4079,7 @@ theorem compileVerifiedStackCodeArtifactIn?_partsChecked
                           | some immutableMarkerBytes =>
                               simp [hResolved, hOrdered, hLower, hCompiled,
                                 hPlan, hCompact, hMarker] at hCompile
-                              obtain ⟨hGate, hArtifact⟩ := hCompile
+                              obtain ⟨⟨hGate, _hExtra⟩, hArtifact⟩ := hCompile
                               subst artifact
                               exact
                                 ⟨by simpa using hResolved,
@@ -3949,6 +4091,32 @@ theorem compileVerifiedStackCodeArtifactIn?_partsChecked
                                   by simpa using hMarker,
                                   by simpa using hGate⟩
 
+theorem compileVerifiedStackCodeArtifactIn?_partsChecked
+    {object : Object} {context : ObjectBuiltinContext}
+    {artifact : VerifiedStackCodeArtifact}
+    (hCompile : object.compileVerifiedStackCodeArtifactIn? context =
+      some artifact) :
+    object.resolveObjectBuiltinsIn? context = some artifact.resolved ∧
+      artifact.resolved.toSolcYulOrderedProgram? = some artifact.ordered ∧
+      artifact.ordered.toObjects? = some artifact.lower ∧
+      Compiler.StackArtifact.compileMode? (object.useOptFor context)
+          artifact.lower.toFunctions =
+        some artifact.compiled ∧
+      ∃ pushPlan,
+        object.immutablePushPlanForMode? (object.useOptFor context) context
+            (object.compactAssembly artifact.compiled) =
+          some pushPlan ∧
+        Assembly.Compact.compile? (object.compactAssembly artifact.compiled)
+            pushPlan.pinnedPushPcs = some artifact.compact ∧
+        artifact.bytes =
+          artifact.compact.bytes.toList ++ verifiedCodeSentinel ∧
+        compileImmutableMarkerBytes? pushPlan artifact.compact =
+          some artifact.immutableMarkerBytes ∧
+        object.immutablePatchChecked? context pushPlan artifact.bytes
+          artifact.immutableMarkerBytes = true := by
+  rw [compileVerifiedStackCodeArtifactIn?_eq_mode] at hCompile
+  exact compileVerifiedStackCodeArtifactModeIn?_partsChecked hCompile
+
 theorem compileVerifiedStackCodeArtifactIn?_parts
     {object : Object} {context : ObjectBuiltinContext}
     {artifact : VerifiedStackCodeArtifact}
@@ -3957,12 +4125,14 @@ theorem compileVerifiedStackCodeArtifactIn?_parts
     object.resolveObjectBuiltinsIn? context = some artifact.resolved ∧
       artifact.resolved.toSolcYulOrderedProgram? = some artifact.ordered ∧
       artifact.ordered.toObjects? = some artifact.lower ∧
-      Compiler.StackArtifact.compile? artifact.lower.toFunctions =
+      Compiler.StackArtifact.compileMode? (object.useOptFor context)
+          artifact.lower.toFunctions =
         some artifact.compiled ∧
       ∃ pushPlan,
-        object.immutablePushPlanFor? context artifact.compiled.certified.target =
+        object.immutablePushPlanForMode? (object.useOptFor context) context
+            (object.compactAssembly artifact.compiled) =
           some pushPlan ∧
-        Assembly.Compact.compile? artifact.compiled.certified.target
+        Assembly.Compact.compile? (object.compactAssembly artifact.compiled)
             pushPlan.pinnedPushPcs = some artifact.compact ∧
         artifact.bytes =
           artifact.compact.bytes.toList ++ verifiedCodeSentinel ∧
