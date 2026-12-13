@@ -14,15 +14,14 @@ namespace VirtualStack
 
 open Assembly (EVMState SameRuntimeData)
 
+variable {useOpt : Bool}
+
 structure PairChoice.Valid (program : Program)
     (choice : PairChoice) : Prop where
   leftEligible :
     pairEligible choice.sourceLeft choice.sourceRight = true
   linked :
     chainStep program choice.sourceLeft choice.sourceRight = true
-  candidate :
-    pairCandidate? [choice.sourceLeft, choice.sourceRight] =
-      some [choice.targetLeft, choice.targetRight]
   certified :
     certify? [choice.sourceLeft, choice.sourceRight]
         [choice.targetLeft, choice.targetRight] =
@@ -47,11 +46,11 @@ theorem PairChoice.Valid.leftHasEvent
 
 theorem pairChoice?_valid
     {program : Program} {left right : Block} {choice : PairChoice}
-    (hChoice : pairChoice? program left right = some choice) :
+    (hChoice : pairChoiceMode? useOpt program left right = some choice) :
     choice.sourceLeft = left ∧
       choice.sourceRight = right ∧
         choice.Valid program := by
-  unfold pairChoice? at hChoice
+  unfold pairChoiceMode? at hChoice
   cases hEligible : pairEligible left right with
   | false =>
       simp [hEligible] at hChoice
@@ -63,7 +62,7 @@ theorem pairChoice?_valid
       | true =>
           simp only [hLinked, if_true, pure_bind] at hChoice
           cases hCandidate :
-              pairCandidate? [left, right] with
+              pairCandidateMode? useOpt [left, right] with
           | none =>
               simp [hCandidate] at hChoice
           | some candidate =>
@@ -108,7 +107,6 @@ theorem pairChoice?_valid
                                   exact
                                     { leftEligible := hEligible
                                       linked := hLinked
-                                      candidate := hCandidate
                                       certified := hCertificate
                                       boundary := hBoundary
                                       cheaper := hCheaper
@@ -119,27 +117,27 @@ theorem pairChoice?_valid
 theorem scanEdits_mem
     {program : Program} {fuel : Nat} {ordered : List Block}
     {entry : Label × Edit}
-    (hEntry : entry ∈ scanEdits program fuel ordered) :
+    (hEntry : entry ∈ scanEditsMode useOpt program fuel ordered) :
     ∃ left right rest choice,
       left :: right :: rest <:+ ordered ∧
-        pairChoice? program left right = some choice ∧
+        pairChoiceMode? useOpt program left right = some choice ∧
           entry ∈ choice.edits ∧
             ∀ candidate ∈ choice.edits,
-              candidate ∈ scanEdits program fuel ordered := by
+              candidate ∈ scanEditsMode useOpt program fuel ordered := by
   induction fuel generalizing ordered with
   | zero =>
-      simp [scanEdits] at hEntry
+      simp [scanEditsMode] at hEntry
   | succ fuel ih =>
       cases ordered with
       | nil =>
-          simp [scanEdits] at hEntry
+          simp [scanEditsMode] at hEntry
       | cons left tail =>
           cases tail with
           | nil =>
-              simp [scanEdits] at hEntry
+              simp [scanEditsMode] at hEntry
           | cons right rest =>
-              rw [scanEdits] at hEntry
-              cases hChoice : pairChoice? program left right with
+              rw [scanEditsMode] at hEntry
+              cases hChoice : pairChoiceMode? useOpt program left right with
               | none =>
                   rw [hChoice] at hEntry
                   obtain ⟨left', right', rest', choice,
@@ -149,7 +147,7 @@ theorem scanEdits_mem
                       hSuffix.trans (List.suffix_cons left (right :: rest)),
                       hPair, hMem, by
                         intro candidate hCandidate
-                        rw [scanEdits, hChoice]
+                        rw [scanEditsMode, hChoice]
                         exact hAll candidate hCandidate⟩
               | some choice =>
                   rw [hChoice, List.mem_append] at hEntry
@@ -159,7 +157,7 @@ theorem scanEdits_mem
                         ⟨left, right, rest, choice,
                           List.suffix_refl _, hChoice, hHere, by
                             intro candidate hCandidate
-                            rw [scanEdits, hChoice, List.mem_append]
+                            rw [scanEditsMode, hChoice, List.mem_append]
                             exact Or.inl hCandidate⟩
                   | inr hLater =>
                       obtain ⟨left', right', rest', later,
@@ -171,21 +169,21 @@ theorem scanEdits_mem
                               (List.suffix_cons left (right :: rest))),
                           hPair, hMem, by
                             intro candidate hCandidate
-                            rw [scanEdits, hChoice, List.mem_append]
+                            rw [scanEditsMode, hChoice, List.mem_append]
                             exact Or.inr (hAll candidate hCandidate)⟩
 
 theorem editTable_lookup_choice
     {program : Program} {label : Label} {edit : Edit}
-    (hLookup : (editTable program).lookup label = some edit) :
+    (hLookup : (editTableMode useOpt program).lookup label = some edit) :
     ∃ ordered left right rest choice,
       program.blocksInLoweringOrder? = some ordered ∧
         left :: right :: rest <:+ ordered ∧
-          pairChoice? program left right = some choice ∧
+          pairChoiceMode? useOpt program left right = some choice ∧
             (label, edit) ∈ choice.edits ∧
               ∀ candidate ∈ choice.edits,
-                candidate ∈ editTable program := by
+                candidate ∈ editTableMode useOpt program := by
   have hEntry := ShuffleCanon.lookup_mem hLookup
-  unfold editTable at hEntry
+  unfold editTableMode at hEntry
   split at hEntry
   · simp at hEntry
   · rename_i ordered hOrdered
@@ -195,7 +193,7 @@ theorem editTable_lookup_choice
       ⟨ordered, left, right, rest, choice,
         hOrdered, hSuffix, hChoice, hMem, by
           intro candidate hCandidate
-          unfold editTable
+          unfold editTableMode
           rw [hOrdered]
           exact hAll candidate hCandidate⟩
 
@@ -211,7 +209,7 @@ theorem chainStep_spec
 theorem editTable_lookup_left
     {program : Program} {label : Label} {choice : PairChoice}
     (hLookup :
-      (editTable program).lookup label = some (.left choice)) :
+      (editTableMode useOpt program).lookup label = some (.left choice)) :
     label = choice.sourceLeft.label ∧
       choice.Valid program ∧
         choice.sourceLeft ∈ program.blocks ∧
@@ -241,7 +239,7 @@ theorem editTable_lookup_left
 theorem editTable_lookup_right
     {program : Program} {label : Label} {choice : PairChoice}
     (hLookup :
-      (editTable program).lookup label = some (.right choice)) :
+      (editTableMode useOpt program).lookup label = some (.right choice)) :
     label = choice.sourceRight.label ∧
       choice.Valid program ∧
         choice.sourceLeft ∈ program.blocks ∧
@@ -270,7 +268,7 @@ theorem editTable_lookup_right
 
 theorem pairChoice_edits_keys
     {program : Program} {left right : Block} {choice : PairChoice}
-    (hChoice : pairChoice? program left right = some choice) :
+    (hChoice : pairChoiceMode? useOpt program left right = some choice) :
     choice.edits.map Prod.fst = [left.label, right.label] := by
   obtain ⟨hLeft, hRight, hValid⟩ :=
     pairChoice?_valid hChoice
@@ -279,25 +277,25 @@ theorem pairChoice_edits_keys
 theorem scanEdits_keys_sublist
     (program : Program) (fuel : Nat) (ordered : List Block) :
     List.Sublist
-      ((scanEdits program fuel ordered).map Prod.fst)
+      ((scanEditsMode useOpt program fuel ordered).map Prod.fst)
       (ordered.map Block.label) := by
   induction fuel generalizing ordered with
   | zero =>
-      simp only [scanEdits, List.map_nil]
+      simp only [scanEditsMode, List.map_nil]
       exact List.nil_sublist _
   | succ fuel ih =>
       cases ordered with
       | nil =>
-          simp only [scanEdits, List.map_nil]
+          simp only [scanEditsMode, List.map_nil]
           exact List.nil_sublist _
       | cons left tail =>
           cases tail with
           | nil =>
-              simp only [scanEdits, List.map_nil]
+              simp only [scanEditsMode, List.map_nil]
               exact List.nil_sublist _
           | cons right rest =>
-              rw [scanEdits]
-              cases hChoice : pairChoice? program left right with
+              rw [scanEditsMode]
+              cases hChoice : pairChoiceMode? useOpt program left right with
               | none =>
                   simpa only [List.map_cons] using
                     ((ih (right :: rest)).trans
@@ -306,7 +304,7 @@ theorem scanEdits_keys_sublist
                   change
                     List.Sublist
                       ((choice.edits ++
-                        scanEdits program fuel rest).map Prod.fst)
+                        scanEditsMode useOpt program fuel rest).map Prod.fst)
                       ((left :: right :: rest).map Block.label)
                   rw [List.map_append,
                     pairChoice_edits_keys hChoice]
@@ -317,8 +315,8 @@ theorem scanEdits_keys_sublist
 
 theorem editTable_keys_nodup
     {program : Program} (hUnique : program.LabelsUnique) :
-    ((editTable program).map Prod.fst).Nodup := by
-  unfold editTable
+    ((editTableMode useOpt program).map Prod.fst).Nodup := by
+  unfold editTableMode
   cases hOrdered : program.blocksInLoweringOrder? with
   | none =>
       simp
@@ -341,8 +339,8 @@ theorem editTable_keys_nodup
 theorem lookup_editTable_eq_of_mem
     {program : Program} (hUnique : program.LabelsUnique)
     {label : Label} {edit : Edit}
-    (hMem : (label, edit) ∈ editTable program) :
-    (editTable program).lookup label = some edit :=
+    (hMem : (label, edit) ∈ editTableMode useOpt program) :
+    (editTableMode useOpt program).lookup label = some edit :=
   ShuffleCanon.lookup_eq_of_mem_nodup
     (editTable_keys_nodup hUnique) hMem
 
@@ -353,8 +351,8 @@ theorem editTable_lookup_left_of_right
     {program : Program} (hUnique : program.LabelsUnique)
     {label : Label} {choice : PairChoice}
     (hLookup :
-      (editTable program).lookup label = some (.right choice)) :
-    (editTable program).lookup choice.sourceLeft.label =
+      (editTableMode useOpt program).lookup label = some (.right choice)) :
+    (editTableMode useOpt program).lookup choice.sourceLeft.label =
       some (.left choice) := by
   obtain ⟨ordered, left, right, rest, witness,
     hOrdered, hSuffix, hPair, hMem, hAll⟩ :=
@@ -371,8 +369,8 @@ theorem editTable_lookup_right_of_left
     {program : Program} (hUnique : program.LabelsUnique)
     {label : Label} {choice : PairChoice}
     (hLookup :
-      (editTable program).lookup label = some (.left choice)) :
-    (editTable program).lookup choice.sourceRight.label =
+      (editTableMode useOpt program).lookup label = some (.left choice)) :
+    (editTableMode useOpt program).lookup choice.sourceRight.label =
       some (.right choice) := by
   obtain ⟨ordered, left, right, rest, witness,
     hOrdered, hSuffix, hPair, hMem, hAll⟩ :=
@@ -394,9 +392,9 @@ theorem target_right_forces_left
     (hBlock : block ∈ program.blocks)
     (hTarget : label ∈ block.term.targets)
     (hRight :
-      (editTable program).lookup label = some (.right choice)) :
+      (editTableMode useOpt program).lookup label = some (.right choice)) :
     block = choice.sourceLeft ∧
-      (editTable program).lookup block.label =
+      (editTableMode useOpt program).lookup block.label =
         some (.left choice) := by
   obtain ⟨hLabel, hValid, hLeftBlock, hRightBlock⟩ :=
     editTable_lookup_right hRight
@@ -424,7 +422,7 @@ theorem block_eq_sourceLeft_of_lookup
     {block : Block} {choice : PairChoice}
     (hBlock : block ∈ program.blocks)
     (hLookup :
-      (editTable program).lookup block.label =
+      (editTableMode useOpt program).lookup block.label =
         some (.left choice)) :
     block = choice.sourceLeft ∧
       choice.Valid program ∧
@@ -445,7 +443,7 @@ theorem block_eq_sourceRight_of_lookup
     {block : Block} {choice : PairChoice}
     (hBlock : block ∈ program.blocks)
     (hLookup :
-      (editTable program).lookup block.label =
+      (editTableMode useOpt program).lookup block.label =
         some (.right choice)) :
     block = choice.sourceRight ∧
       choice.Valid program ∧
@@ -467,12 +465,12 @@ theorem target_not_right_of_no_left
     (hBlock : block ∈ program.blocks)
     (hNoLeft :
       ∀ choice,
-        (editTable program).lookup block.label ≠
+        (editTableMode useOpt program).lookup block.label ≠
           some (.left choice))
     {label : Label}
     (hTarget : label ∈ block.term.targets) :
     ∀ choice,
-      (editTable program).lookup label ≠
+      (editTableMode useOpt program).lookup label ≠
         some (.right choice) := by
   intro choice hRight
   exact
@@ -480,11 +478,11 @@ theorem target_not_right_of_no_left
       (target_right_forces_left
         hUnique hBlock hTarget hRight).2
 
-theorem findBlock?_canonProgram (program : Program) (label : Label) :
-    (canonProgramOnce program).findBlock? label =
+theorem findBlock?_canonProgram (useOpt : Bool) (program : Program) (label : Label) :
+    (canonProgramOnceMode useOpt program).findBlock? label =
       (program.findBlock? label).map
-        (applyEdit (editTable program)) := by
-  simp only [canonProgramOnce, Program.findBlock?]
+        (applyEdit (editTableMode useOpt program)) := by
+  simp only [canonProgramOnceMode, Program.findBlock?]
   induction program.blocks with
   | nil => rfl
   | cons block rest ih =>
@@ -803,9 +801,9 @@ theorem PairPending.targetRight_realizes
 
 /-- The inter-block invariant: only the right half of a fired pair may observe
 the certified pending atom layout.  Every other label is fully synchronized. -/
-def PairStepRel (program : Program) (label : Label)
+def PairStepRel (useOpt : Bool) (program : Program) (label : Label)
     (source target : EVMState) : Prop :=
-  match (editTable program).lookup label with
+  match (editTableMode useOpt program).lookup label with
   | some (.right choice) => PairPending choice source target
   | _ => SameRuntimeData source target
 
@@ -813,19 +811,19 @@ theorem stackRealizes_canonProgramOnce_of_pairStepRel
     {program : Program} {label : Label}
     {source middle : EVMState} {block : Block}
     (hUnique : program.LabelsUnique)
-    (hMiddleTyped : (canonProgramOnce program).WellTyped)
+    (hMiddleTyped : (canonProgramOnceMode useOpt program).WellTyped)
     (hSourceRealizes :
       ∀ original,
         program.findBlock? label = some original →
           (∀ choice,
-            (editTable program).lookup original.label ≠
+            (editTableMode useOpt program).lookup original.label ≠
               some (.right choice)) →
           StackRealizes original.input source)
-    (hStep : PairStepRel program label source middle)
+    (hStep : PairStepRel useOpt program label source middle)
     (hFind :
-      (canonProgramOnce program).findBlock? label = some block) :
+      (canonProgramOnceMode useOpt program).findBlock? label = some block) :
     StackRealizes block.input middle := by
-  rw [findBlock?_canonProgram] at hFind
+  rw [findBlock?_canonProgram useOpt] at hFind
   cases hSourceFind : program.findBlock? label with
   | none =>
       simp [hSourceFind] at hFind
@@ -841,7 +839,7 @@ theorem stackRealizes_canonProgramOnce_of_pairStepRel
         unfold Program.findBlock? at hSourceFind
         exact List.mem_of_find?_eq_some hSourceFind
       cases hLookup :
-          (editTable program).lookup original.label with
+          (editTableMode useOpt program).lookup original.label with
       | none =>
           have hRealSource :=
             hSourceRealizes original hSourceFind (by
@@ -883,12 +881,12 @@ theorem stackRealizes_canonProgramOnce_of_pairStepRel
                 simpa only [PairStepRel, ← hOriginalLabel, hLookup]
                   using hStep
               have hLeftLookup :
-                  (editTable program).lookup
+                  (editTableMode useOpt program).lookup
                       choice.sourceLeft.label =
                     some (.left choice) :=
                 editTable_lookup_left_of_right hUnique hLookup
               have hApplied :
-                  applyEdit (editTable program)
+                  applyEdit (editTableMode useOpt program)
                       choice.sourceLeft =
                     { choice.sourceLeft with
                       input := choice.targetLeft.input
@@ -897,10 +895,10 @@ theorem stackRealizes_canonProgramOnce_of_pairStepRel
                 unfold applyEdit
                 rw [hLeftLookup]
               have hTargetLeftMem :
-                  applyEdit (editTable program)
+                  applyEdit (editTableMode useOpt program)
                       choice.sourceLeft ∈
-                    (canonProgramOnce program).blocks := by
-                rw [canonProgramOnce_blocks, List.mem_map]
+                    (canonProgramOnceMode useOpt program).blocks := by
+                rw [canonProgramOnceMode_blocks, List.mem_map]
                 exact ⟨choice.sourceLeft, hLeftBlock, rfl⟩
               have hTargetLeftTyped :=
                 Peephole.blockWellTyped_of_mem
@@ -924,21 +922,21 @@ abbrev PairRuntimeOutcomeRel :
 /-- A program step either lands synchronously at the next label under the
 label-indexed pair invariant, or terminates with an ordinary runtime-related
 non-jump outcome. -/
-def PairOutcomeRel (program : Program) :
+def PairOutcomeRel (useOpt : Bool) (program : Program) :
     Except EVMException TypedCfg.Outcome →
       Except EVMException TypedCfg.Outcome → Prop :=
   fun source target =>
     (∃ (next : Label) (sourceState targetState : EVMState),
       source = .ok (.jump next sourceState) ∧
         target = .ok (.jump next targetState) ∧
-        PairStepRel program next sourceState targetState)
+        PairStepRel useOpt program next sourceState targetState)
     ∨ (PairRuntimeOutcomeRel source target ∧
         ∀ (next : Label) (state : EVMState),
           source ≠ .ok (.jump next state))
 
 theorem editTable_entry_ne_right
     {program : Program} {choice : PairChoice} :
-    (editTable program).lookup program.entry ≠
+    (editTableMode useOpt program).lookup program.entry ≠
       some (.right choice) := by
   intro hRight
   obtain ⟨hLabel, hValid, hLeftBlock, hRightBlock⟩ :=
@@ -947,10 +945,10 @@ theorem editTable_entry_ne_right
     chainStep_spec hValid.linked
   exact hNotEntry hLabel.symm
 
-theorem pairStepRel_entry (program : Program) (state : EVMState) :
-    PairStepRel program program.entry state state := by
+theorem pairStepRel_entry (useOpt : Bool) (program : Program) (state : EVMState) :
+    PairStepRel useOpt program program.entry state state := by
   unfold PairStepRel
-  cases hLookup : (editTable program).lookup program.entry with
+  cases hLookup : (editTableMode useOpt program).lookup program.entry with
   | none =>
       exact SameRuntimeData.refl state
   | some edit =>
@@ -964,7 +962,7 @@ theorem pairStepRel_entry (program : Program) (state : EVMState) :
 theorem findBlock?_ne_none_of_editTable_lookup
     {program : Program} (hUnique : program.LabelsUnique)
     {label : Label} {edit : Edit}
-    (hLookup : (editTable program).lookup label = some edit) :
+    (hLookup : (editTableMode useOpt program).lookup label = some edit) :
     program.findBlock? label ≠ none := by
   cases edit with
   | left choice =>
@@ -986,9 +984,9 @@ theorem pairOutcome_jump_pending
     {next : Label} {sourceShape targetShape : Shape}
     {source target : EVMState}
     (hRight :
-      (editTable program).lookup next = some (.right choice))
+      (editTableMode useOpt program).lookup next = some (.right choice))
     (hPending : PairPending choice source target) :
-    PairOutcomeRel program
+    PairOutcomeRel useOpt program
       (TypedCfg.Block.runTermChecked sourceShape
         (.jump next) source)
       (TypedCfg.Block.runTermChecked targetShape
@@ -1009,10 +1007,10 @@ theorem pairOutcome_srd_resync
     (hTargets :
       ∀ (label : Label), label ∈ block.term.targets →
         ∀ choice,
-          (editTable program).lookup label ≠
+          (editTableMode useOpt program).lookup label ≠
             some (.right choice))
     (hState : SameRuntimeData source target) :
-    Simulation.Interaction.Rel (PairOutcomeRel program)
+    Simulation.Interaction.Rel (PairOutcomeRel useOpt program)
       (match
           TypedCfg.Block.runTermChecked
             block.output block.term source with
@@ -1070,7 +1068,7 @@ theorem pairOutcome_srd_resync
                       ⟨label, _, _, rfl, rfl, ?_⟩
                   unfold PairStepRel
                   cases hLookup :
-                      (editTable program).lookup label with
+                      (editTableMode useOpt program).lookup label with
                   | none =>
                       exact hAfter
                   | some edit =>
@@ -1256,40 +1254,40 @@ theorem openRun_pair_congr
     {program : Program}
     (hUnique : program.LabelsUnique)
     (hSourceTyped : program.WellTyped)
-    (hTargetTyped : (canonProgramOnce program).WellTyped)
+    (hTargetTyped : (canonProgramOnceMode useOpt program).WellTyped)
     {block : Block}
     (hBlock : block ∈ program.blocks)
     (hIndependent : block.ProgramCounterIndependent)
     {source target : EVMState}
     (hStep :
-      PairStepRel program block.label source target)
+      PairStepRel useOpt program block.label source target)
     (hRealizes :
       ∀ choice,
-        (editTable program).lookup block.label =
+        (editTableMode useOpt program).lookup block.label =
             some (.left choice) →
           StackRealizes block.input source) :
-    Simulation.Interaction.Rel (PairOutcomeRel program)
+    Simulation.Interaction.Rel (PairOutcomeRel useOpt program)
       (InteractionSemantics.Block.openRun block source)
       (InteractionSemantics.Block.openRun
-        (applyEdit (editTable program) block) target) := by
+        (applyEdit (editTableMode useOpt program) block) target) := by
   have hSourceBlockTyped : block.WellTyped program :=
     Peephole.blockWellTyped_of_mem
       hSourceTyped.2.1 hBlock
   have hTargetBlockMem :
-      applyEdit (editTable program) block ∈
-        (canonProgramOnce program).blocks := by
-    rw [canonProgramOnce_blocks, List.mem_map]
+      applyEdit (editTableMode useOpt program) block ∈
+        (canonProgramOnceMode useOpt program).blocks := by
+    rw [canonProgramOnceMode_blocks, List.mem_map]
     exact ⟨block, hBlock, rfl⟩
   have hTargetBlockTyped :
-      (applyEdit (editTable program) block).WellTyped
-        (canonProgramOnce program) :=
+      (applyEdit (editTableMode useOpt program) block).WellTyped
+        (canonProgramOnceMode useOpt program) :=
     Peephole.blockWellTyped_of_mem
       hTargetTyped.2.1 hTargetBlockMem
   cases hLookup :
-      (editTable program).lookup block.label with
+      (editTableMode useOpt program).lookup block.label with
   | none =>
       have hApplied :
-          applyEdit (editTable program) block = block := by
+          applyEdit (editTableMode useOpt program) block = block := by
         unfold applyEdit
         rw [hLookup]
       rw [hApplied]
@@ -1334,7 +1332,7 @@ theorem openRun_pair_congr
               hUnique hBlock hLookup
           subst block
           have hApplied :
-              applyEdit (editTable program)
+              applyEdit (editTableMode useOpt program)
                   choice.sourceLeft =
                 { choice.sourceLeft with
                   input := choice.targetLeft.input
@@ -1384,7 +1382,7 @@ theorem openRun_pair_congr
               hUnique hBlock hLookup
           subst block
           have hApplied :
-              applyEdit (editTable program)
+              applyEdit (editTableMode useOpt program)
                   choice.sourceRight =
                 { choice.sourceRight with
                   input := choice.targetRight.input
@@ -1445,30 +1443,30 @@ theorem openStep_pair_congr
     {source target : EVMState}
     (hUnique : program.LabelsUnique)
     (hSourceTyped : program.WellTyped)
-    (hTargetTyped : (canonProgramOnce program).WellTyped)
+    (hTargetTyped : (canonProgramOnceMode useOpt program).WellTyped)
     (hIndependent : program.ProgramCounterIndependent)
     (hRealizes :
       ∀ block choice,
         program.findBlock? label = some block →
-          (editTable program).lookup block.label =
+          (editTableMode useOpt program).lookup block.label =
               some (.left choice) →
             StackRealizes block.input source)
-    (hStep : PairStepRel program label source target) :
-    Simulation.Interaction.Rel (PairOutcomeRel program)
+    (hStep : PairStepRel useOpt program label source target) :
+    Simulation.Interaction.Rel (PairOutcomeRel useOpt program)
       (InteractionSemantics.Program.openStep
         program label source)
       (InteractionSemantics.Program.openStep
-        (canonProgramOnce program) label target) := by
+        (canonProgramOnceMode useOpt program) label target) := by
   unfold InteractionSemantics.Program.openStep
     Control.Program.step
-  rw [findBlock?_canonProgram]
+  rw [findBlock?_canonProgram useOpt]
   cases hFind : program.findBlock? label with
   | none =>
       simp only [hFind, Option.map_none]
       have hState : SameRuntimeData source target := by
         unfold PairStepRel at hStep
         cases hLookup :
-            (editTable program).lookup label with
+            (editTableMode useOpt program).lookup label with
         | none =>
             rw [hLookup] at hStep
             exact hStep
@@ -1516,24 +1514,24 @@ passes the executable whole-program typing and PC-independence checks.  The
 relation below composes the two existing pair certificates without changing
 their proof kernel.
 -/
-def CanonStepRel (program : Program) (label : Label)
+def CanonStepRel (useOpt : Bool) (program : Program) (label : Label)
     (source target : EVMState) : Prop :=
-  let scheduled := canonProgramOnce program
+  let scheduled := canonProgramOnceMode useOpt program
   if secondSweepEligible scheduled then
     ∃ middle,
-      PairStepRel program label source middle ∧
-        PairStepRel scheduled label middle target
+      PairStepRel useOpt program label source middle ∧
+        PairStepRel useOpt scheduled label middle target
   else
-    PairStepRel program label source target
+    PairStepRel useOpt program label source target
 
-def CanonOutcomeRel (program : Program) :
+def CanonOutcomeRel (useOpt : Bool) (program : Program) :
     Except EVMException TypedCfg.Outcome →
       Except EVMException TypedCfg.Outcome → Prop :=
   fun source target =>
     (∃ (next : Label) (sourceState targetState : EVMState),
       source = .ok (.jump next sourceState) ∧
         target = .ok (.jump next targetState) ∧
-        CanonStepRel program next sourceState targetState)
+        CanonStepRel useOpt program next sourceState targetState)
     ∨ (PairRuntimeOutcomeRel source target ∧
         ∀ (next : Label) (state : EVMState),
           source ≠ .ok (.jump next state))
@@ -1550,30 +1548,30 @@ theorem secondSweepEligible_parts
     ⟨Program.wellTyped_of_check hParts.1,
       Program.programCounterIndependent_of_check hParts.2⟩
 
-theorem canonStepRel_entry (program : Program) (state : EVMState) :
-    CanonStepRel program program.entry state state := by
+theorem canonStepRel_entry (useOpt : Bool) (program : Program) (state : EVMState) :
+    CanonStepRel useOpt program program.entry state state := by
   by_cases hEligible :
-      secondSweepEligible (canonProgramOnce program) = true
+      secondSweepEligible (canonProgramOnceMode useOpt program) = true
   · simp only [CanonStepRel, hEligible, if_true]
-    refine ⟨state, pairStepRel_entry program state, ?_⟩
+    refine ⟨state, pairStepRel_entry useOpt program state, ?_⟩
     simpa using
-      pairStepRel_entry (canonProgramOnce program) state
+      pairStepRel_entry useOpt (canonProgramOnceMode useOpt program) state
   · have hFalse :
-        secondSweepEligible (canonProgramOnce program) = false :=
+        secondSweepEligible (canonProgramOnceMode useOpt program) = false :=
       Bool.eq_false_of_not_eq_true hEligible
     simp only [CanonStepRel, hFalse, if_false]
-    exact pairStepRel_entry program state
+    exact pairStepRel_entry useOpt program state
 
 theorem pairOutcomeRel_comp
     {program : Program}
     {source middle target :
       Except EVMException TypedCfg.Outcome}
-    (hFirst : PairOutcomeRel program source middle)
+    (hFirst : PairOutcomeRel useOpt program source middle)
     (hSecond :
-      PairOutcomeRel (canonProgramOnce program) middle target)
+      PairOutcomeRel useOpt (canonProgramOnceMode useOpt program) middle target)
     (hEligible :
-      secondSweepEligible (canonProgramOnce program) = true) :
-    CanonOutcomeRel program source target := by
+      secondSweepEligible (canonProgramOnceMode useOpt program) = true) :
+    CanonOutcomeRel useOpt program source target := by
   rcases hFirst with
     hFirstJump | ⟨hFirstRuntime, hSourceNotJump⟩
   · obtain ⟨next, sourceState, middleState,
@@ -1635,31 +1633,31 @@ theorem openStep_canonProgram_congr
     {source target : EVMState}
     (hUnique : program.LabelsUnique)
     (hSourceTyped : program.WellTyped)
-    (hTargetTyped : (canonProgram program).WellTyped)
+    (hTargetTyped : (canonProgramMode useOpt program).WellTyped)
     (hIndependent : program.ProgramCounterIndependent)
     (hRealizesFirst :
       ∀ block choice,
         program.findBlock? label = some block →
-          (editTable program).lookup block.label =
+          (editTableMode useOpt program).lookup block.label =
               some (.left choice) →
             StackRealizes block.input source)
     (hRealizesSecond :
       ∀ (hMiddleTyped :
-          (canonProgramOnce program).WellTyped)
+          (canonProgramOnceMode useOpt program).WellTyped)
           middle block choice,
-        PairStepRel program label source middle →
-          (canonProgramOnce program).findBlock? label = some block →
-            (editTable (canonProgramOnce program)).lookup block.label =
+        PairStepRel useOpt program label source middle →
+          (canonProgramOnceMode useOpt program).findBlock? label = some block →
+            (editTableMode useOpt (canonProgramOnceMode useOpt program)).lookup block.label =
                 some (.left choice) →
               StackRealizes block.input middle)
-    (hStep : CanonStepRel program label source target) :
-    Simulation.Interaction.Rel (CanonOutcomeRel program)
+    (hStep : CanonStepRel useOpt program label source target) :
+    Simulation.Interaction.Rel (CanonOutcomeRel useOpt program)
       (InteractionSemantics.Program.openStep
         program label source)
       (InteractionSemantics.Program.openStep
-        (canonProgram program) label target) := by
+        (canonProgramMode useOpt program) label target) := by
   by_cases hEligible :
-      secondSweepEligible (canonProgramOnce program) = true
+      secondSweepEligible (canonProgramOnceMode useOpt program) = true
   · obtain ⟨hMiddleTyped, hMiddleIndependent⟩ :=
       secondSweepEligible_parts hEligible
     simp only [CanonStepRel, hEligible, if_true] at hStep
@@ -1669,9 +1667,9 @@ theorem openStep_canonProgram_congr
         hUnique hSourceTyped hMiddleTyped hIndependent
         hRealizesFirst hFirstStep
     have hTargetTyped' :
-        (canonProgramOnce
-          (canonProgramOnce program)).WellTyped := by
-      rw [← canonProgram_eq_double hEligible]
+        (canonProgramOnceMode useOpt
+          (canonProgramOnceMode useOpt program)).WellTyped := by
+      rw [← canonProgramMode_eq_double hEligible]
       exact hTargetTyped
     have hSecond :=
       openStep_pair_congr
@@ -1683,7 +1681,7 @@ theorem openStep_canonProgram_congr
         hSecondStep
     have hComposed :=
       Simulation.Interaction.Rel.trans hFirst hSecond
-    rw [canonProgram_eq_double hEligible]
+    rw [canonProgramMode_eq_double hEligible]
     refine Simulation.Interaction.Rel.mono hComposed ?_
     intro sourceOutcome targetOutcome hOutcomes
     obtain ⟨middleOutcome, hFirstOutcome,
@@ -1691,17 +1689,17 @@ theorem openStep_canonProgram_congr
     exact pairOutcomeRel_comp
       hFirstOutcome hSecondOutcome hEligible
   · have hFalse :
-        secondSweepEligible (canonProgramOnce program) = false :=
+        secondSweepEligible (canonProgramOnceMode useOpt program) = false :=
       Bool.eq_false_of_not_eq_true hEligible
     simp only [CanonStepRel, hFalse, if_false] at hStep
     have hOne :=
       openStep_pair_congr
         hUnique hSourceTyped
         (by
-          rw [← canonProgram_eq_once hFalse]
+          rw [← canonProgramMode_eq_once hFalse]
           exact hTargetTyped)
         hIndependent hRealizesFirst hStep
-    rw [canonProgram_eq_once hFalse]
+    rw [canonProgramMode_eq_once hFalse]
     refine Simulation.Interaction.Rel.mono hOne ?_
     intro sourceOutcome targetOutcome hOutcome
     rcases hOutcome with

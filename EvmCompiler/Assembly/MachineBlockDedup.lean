@@ -311,11 +311,50 @@ def layoutMachineBlocks (entry : Label) (aliases : LabelAliases)
       sorted
   entryChain ++ packed.flatMap ScoredChain.blocks
 
-def collectMachineAliases (entry : Label)
+def layoutSuccessorPR29? (block : MachineBlock) : Option Label :=
+  match block.code.getLast? with
+  | some (.jump target) => some target
+  | _ => none
+
+def growMachineLayoutPR29 (blocks : List MachineBlock) :
+    Nat → Label → List Label → List MachineBlock × List Label
+  | 0, _, placed => ([], placed)
+  | fuel + 1, start, placed =>
+      if placed.contains start then ([], placed)
+      else
+        match findMachineBlock? blocks start with
+        | none => ([], placed)
+        | some block =>
+            let placed := start :: placed
+            match layoutSuccessorPR29? block with
+            | none => ([block], placed)
+            | some target =>
+                let (tail, placed) := growMachineLayoutPR29 blocks fuel target placed
+                (block :: tail, placed)
+
+def layoutMachineBlocksPR29 (entry : Label)
+    (blocks : List MachineBlock) : List MachineBlock :=
+  let successors := blocks.filterMap layoutSuccessorPR29?
+  let heads := (blocks.filter fun block =>
+    !successors.contains block.label).map MachineBlock.label
+  let seeds := entry :: (heads ++ blocks.map MachineBlock.label)
+  (seeds.foldl (fun state seed =>
+    let grown := growMachineLayoutPR29 blocks blocks.length seed state.2
+    (state.1 ++ grown.1, grown.2)) ([], [])).1
+
+def collectMachineAliasesMode (useOpt : Bool) (entry : Label)
     (blocks : List MachineBlock) (kept : List MachineBlock)
     (aliases : LabelAliases) : List MachineBlock × LabelAliases :=
   let collected := collectSafeMachineAliases entry blocks kept aliases false
-  (layoutMachineBlocks entry collected.2 collected.1, collected.2)
+  if useOpt then
+    (layoutMachineBlocks entry collected.2 collected.1, collected.2)
+  else
+    (layoutMachineBlocksPR29 entry collected.1, collected.2)
+
+def collectMachineAliases (entry : Label)
+    (blocks : List MachineBlock) (kept : List MachineBlock)
+    (aliases : LabelAliases) : List MachineBlock × LabelAliases :=
+  collectMachineAliasesMode true entry blocks kept aliases
 
 def aliasesClosed? (original : List MachineBlock)
     (aliases : LabelAliases) : Bool :=
@@ -525,7 +564,9 @@ def Cert.optimizedBlocks (cert : Cert) : List MachineBlock :=
 
 def collectionExact? (entry : Label) (cert : Cert) : Bool :=
   decide
-    (collectMachineAliases entry cert.originalBlocks [] [] =
+    (collectMachineAliasesMode true entry cert.originalBlocks [] [] =
+      (cert.keptBlocks, cert.aliases) ∨
+     collectMachineAliasesMode false entry cert.originalBlocks [] [] =
       (cert.keptBlocks, cert.aliases))
 
 def outputExact? (cert : Cert) : Bool :=
@@ -664,15 +705,18 @@ theorem entry_retained_of_check
     hEntry.2
   exact exists_entry_block_of_entryFirst hOptimizedFirst
 
-def candidate (entry : Label) (source : Program) : Cert :=
+def candidateMode (useOpt : Bool) (entry : Label) (source : Program) : Cert :=
   let original := machineBlocks source
-  let collected := collectMachineAliases entry original [] []
+  let collected := collectMachineAliasesMode useOpt entry original [] []
   let cert : Cert :=
     { originalBlocks := original
       keptBlocks := collected.1
       aliases := collected.2
       output := [] }
   { cert with output := flattenMachineBlocks cert.optimizedBlocks }
+
+def candidate (entry : Label) (source : Program) : Cert :=
+  candidateMode true entry source
 
 abbrev Certified (entry : Label) (source : Program) :=
   { cert : Cert // check entry source cert = true }
@@ -767,21 +811,29 @@ theorem CertifiedTrace.output_accepted
   | step checked _ tail ih =>
       exact ih (output_accepted_of_check checked)
 
-def fixedPointFuel (entry : Label) :
+def fixedPointFuelMode (useOpt : Bool) (entry : Label) :
     Nat → Program → List Cert × Program
   | 0, current => ([], current)
   | fuel + 1, current =>
-      let round := candidate entry current
+      let round := candidateMode useOpt entry current
       if check entry current round && decide (current ≠ round.output) then
-        let tail := fixedPointFuel entry fuel round.output
+        let tail := fixedPointFuelMode useOpt entry fuel round.output
         (round :: tail.1, tail.2)
       else
         ([], current)
 
+def fixedPointFuel (entry : Label) :
+    Nat → Program → List Cert × Program :=
+  fixedPointFuelMode true entry
+
+def fixedPointCandidateMode (useOpt : Bool) (entry : Label) (source : Program) :
+    FixedPointCert :=
+  let result := fixedPointFuelMode useOpt entry (source.length + 1) source
+  { rounds := result.1, output := result.2 }
+
 def fixedPointCandidate (entry : Label) (source : Program) :
     FixedPointCert :=
-  let result := fixedPointFuel entry (source.length + 1) source
-  { rounds := result.1, output := result.2 }
+  fixedPointCandidateMode true entry source
 
 def fixedPointCheck (entry : Label) (source : Program)
     (cert : FixedPointCert) : Bool :=
@@ -790,13 +842,17 @@ def fixedPointCheck (entry : Label) (source : Program)
 abbrev FixedPointCertified (entry : Label) (source : Program) :=
   { cert : FixedPointCert // fixedPointCheck entry source cert = true }
 
-def certifyFixedPoint? (entry : Label) (source : Program) :
+def certifyFixedPointMode? (useOpt : Bool) (entry : Label) (source : Program) :
     Option (FixedPointCertified entry source) :=
-  let cert := fixedPointCandidate entry source
+  let cert := fixedPointCandidateMode useOpt entry source
   if h : fixedPointCheck entry source cert = true then
     some ⟨cert, h⟩
   else
     none
+
+def certifyFixedPoint? (entry : Label) (source : Program) :
+    Option (FixedPointCertified entry source) :=
+  certifyFixedPointMode? true entry source
 
 theorem fixedPointCertified_trace
     {entry : Label} {source : Program}
@@ -824,22 +880,31 @@ def compile? (entry : Label) (source : Program) :
     Option TargetProgram :=
   Assembly.compile? (optimize entry source)
 
-def fixedPointOptimize (entry : Label) (source : Program) : Program :=
-  match certifyFixedPoint? entry source with
+def fixedPointOptimizeMode (useOpt : Bool) (entry : Label) (source : Program) : Program :=
+  match certifyFixedPointMode? useOpt entry source with
   | some certified => certified.val.output
   | none => source
+
+theorem fixedPointOptimizeMode_accepted
+    {useOpt : Bool} {entry : Label} {source : Program}
+    (hAccepted : source.accepted = true) :
+    (fixedPointOptimizeMode useOpt entry source).accepted = true := by
+  cases hCertify : certifyFixedPointMode? useOpt entry source with
+  | none =>
+      simpa [fixedPointOptimizeMode, hCertify] using hAccepted
+  | some certified =>
+      have hTrace := fixedPointCertified_trace certified
+      simpa [fixedPointOptimizeMode, hCertify] using
+        hTrace.output_accepted hAccepted
+
+def fixedPointOptimize (entry : Label) (source : Program) : Program :=
+  fixedPointOptimizeMode true entry source
 
 theorem fixedPointOptimize_accepted
     {entry : Label} {source : Program}
     (hAccepted : source.accepted = true) :
-    (fixedPointOptimize entry source).accepted = true := by
-  cases hCertify : certifyFixedPoint? entry source with
-  | none =>
-      simpa [fixedPointOptimize, hCertify] using hAccepted
-  | some certified =>
-      have hTrace := fixedPointCertified_trace certified
-      simpa [fixedPointOptimize, hCertify] using
-        hTrace.output_accepted hAccepted
+    (fixedPointOptimize entry source).accepted = true :=
+  fixedPointOptimizeMode_accepted hAccepted
 
 def compileFixedPoint? (entry : Label) (source : Program) :
     Option TargetProgram :=

@@ -37,7 +37,7 @@ def peepholeBody : List Instr → List Instr
       | .swap d, .swap d' :: rest' =>
           if d = d' then rest' else .swap d :: .swap d' :: rest'
       | .push v, .push v' :: rest' =>
-          if v = v' then .push v :: .dup 0 :: rest'
+          if v = v' ∧ v ≠ EvmYul.UInt256.ofNat 0 then .push v :: .dup 0 :: rest'
           else .push v :: .push v' :: rest'
       | instr', tail => instr' :: tail
 
@@ -51,7 +51,7 @@ theorem peepholeBody_cons (instr : Instr) (rest : List Instr) :
       | .swap d, .swap d' :: rest' =>
           if d = d' then rest' else .swap d :: .swap d' :: rest'
       | .push v, .push v' :: rest' =>
-          if v = v' then .push v :: .dup 0 :: rest'
+          if v = v' ∧ v ≠ EvmYul.UInt256.ofNat 0 then .push v :: .dup 0 :: rest'
           else .push v :: .push v' :: rest'
       | instr', tail => instr' :: tail := rfl
 

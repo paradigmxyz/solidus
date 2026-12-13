@@ -2639,34 +2639,54 @@ Public fixed-point semantic composition theorem. It covers both closed and
 open-world `runNResult` executions and is insensitive to the number of
 successful deduplication rounds.
 -/
+theorem fixedPointOptimizeMode_entryRunResultRel
+    {useOpt : Bool} {entry : Label} {source : Program}
+    (hRound : CheckedRoundResultSemantics entry) :
+    EntryRunResultRel entry source
+      (fixedPointOptimizeMode useOpt entry source) := by
+  cases hCertify : certifyFixedPointMode? useOpt entry source with
+  | none =>
+      simpa [fixedPointOptimizeMode, hCertify] using
+        EntryRunResultRel.refl entry source
+  | some certified =>
+      have hTrace := fixedPointCertified_trace certified
+      simpa [fixedPointOptimizeMode, hCertify] using
+        hTrace.entryRunResultRel hRound
+
+theorem fixedPointOptimizeMode_entryRunResultRel_of_stepSemantics
+    {useOpt : Bool} {entry : Label} {source : Program}
+    (hStep : CheckedRoundStepSemantics entry) :
+    EntryRunResultRel entry source
+      (fixedPointOptimizeMode useOpt entry source) :=
+  fixedPointOptimizeMode_entryRunResultRel
+    (checkedRoundResultSemantics_of_stepSemantics hStep)
+
+theorem fixedPointOptimizeMode_entryRunResultRel_unconditional
+    {useOpt : Bool} {entry : Label} {source : Program} :
+    EntryRunResultRel entry source
+      (fixedPointOptimizeMode useOpt entry source) :=
+  fixedPointOptimizeMode_entryRunResultRel_of_stepSemantics
+    (checkedRoundStepSemantics entry)
+
 theorem fixedPointOptimize_entryRunResultRel
     {entry : Label} {source : Program}
     (hRound : CheckedRoundResultSemantics entry) :
     EntryRunResultRel entry source
-      (fixedPointOptimize entry source) := by
-  cases hCertify : certifyFixedPoint? entry source with
-  | none =>
-      simpa [fixedPointOptimize, hCertify] using
-        EntryRunResultRel.refl entry source
-  | some certified =>
-      have hTrace := fixedPointCertified_trace certified
-      simpa [fixedPointOptimize, hCertify] using
-        hTrace.entryRunResultRel hRound
+      (fixedPointOptimize entry source) :=
+  fixedPointOptimizeMode_entryRunResultRel hRound
 
 theorem fixedPointOptimize_entryRunResultRel_of_stepSemantics
     {entry : Label} {source : Program}
     (hStep : CheckedRoundStepSemantics entry) :
     EntryRunResultRel entry source
       (fixedPointOptimize entry source) :=
-  fixedPointOptimize_entryRunResultRel
-    (checkedRoundResultSemantics_of_stepSemantics hStep)
+  fixedPointOptimizeMode_entryRunResultRel_of_stepSemantics hStep
 
 theorem fixedPointOptimize_entryRunResultRel_unconditional
     {entry : Label} {source : Program} :
     EntryRunResultRel entry source
       (fixedPointOptimize entry source) :=
-  fixedPointOptimize_entryRunResultRel_of_stepSemantics
-    (checkedRoundStepSemantics entry)
+  fixedPointOptimizeMode_entryRunResultRel_unconditional
 
 end MachineBlockDedup
 end Assembly

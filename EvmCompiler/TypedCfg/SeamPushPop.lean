@@ -883,7 +883,7 @@ theorem openStep_seamOnce_congr
 /-! ## Checked Fail-Open Wrapper & `k`-Step Iteration -/
 
 def hasAnyRawEdge (program : Program) : Bool :=
-  program.blocks.any (fun a => (rawEdge? program a).isSome)
+  program.blocks.any (fun a => (cleanSrc? program a).isSome)
 
 def checkedSeamOnce (program : Program) : Program :=
   if hasAnyRawEdge program then

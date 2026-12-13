@@ -93,8 +93,9 @@ theorem peepholeBody_bodyType? :
               { input with slots := .literal v :: input.slots } output hTailType
             rw [hEq] at ihB
             split
-            · -- v = v': the repeated push becomes `dup 0`, which types the same
-              rename_i hvv
+            · -- v = v' ∧ v ≠ 0: the repeated push becomes `dup 0`, which types the same
+              rename_i hCond
+              rcases hCond with ⟨hvv, _⟩
               subst hvv
               have hDupType :
                   Instr.type? (.dup 0)
@@ -439,12 +440,13 @@ theorem openRunBody_peephole_congr :
               simpa [Instr.type?] using hHeadType.symm
             subst hMiddle
             split
-            · -- v = v': the repeated `push v` becomes `dup 0` (same stack, one
+            · -- v = v' ∧ v ≠ 0: the repeated `push v` becomes `dup 0` (same stack, one
               -- byte instead of `1 + width v`).  Structurally the mirror of the
               -- push;pop arm: fire the shared leading `push v` on both sides,
               -- recurse on `rest`, then bridge the LHS `dup 0` to the RHS second
               -- `push v` with `dup1_after_push_sameRuntimeData`.
-              rename_i hvv
+              rename_i hCond
+              rcases hCond with ⟨hvv, _⟩
               subst hvv
               have hPushRel :
                   SameRuntimeData

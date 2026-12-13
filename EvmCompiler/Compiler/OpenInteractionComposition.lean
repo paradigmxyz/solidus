@@ -45,9 +45,10 @@ private theorem compileCertified?_entry_labelPc_zero
       exact hEntry
 
 private theorem certifiedChoice_entry_labelPc_zero
+    {useOpt : Bool}
     {cfg : TypedCfg.Program}
     {artifact : TypedCfg.Program.CertifiedArtifact}
-    (hChoice : StackArtifact.CertifiedChoice cfg artifact) :
+    (hChoice : StackArtifact.CertifiedChoiceMode useOpt cfg artifact) :
     artifact.target.labelPc artifact.metadata.entry = some 0 := by
   obtain ⟨qc, hQCert, hArtEq⟩ := hChoice
   cases hChain :
@@ -78,7 +79,7 @@ private theorem certifiedChoice_entry_labelPc_zero
           rw [hReorder] at hArtEq
           simp only [Option.elim] at hArtEq
           cases hVirtual :
-              StackArtifact.virtualCertified? cfg with
+              StackArtifact.virtualCertifiedMode? useOpt cfg with
           | none =>
               rw [hVirtual, Option.getD_none] at hArtEq
               subst artifact
@@ -88,7 +89,7 @@ private theorem certifiedChoice_entry_labelPc_zero
               subst artifact
               exact
                 compileCertified?_entry_labelPc_zero
-                  (StackArtifact.virtualCertified?_parts hVirtual).1
+                  (StackArtifact.virtualCertifiedMode?_parts hVirtual).1
 
 private theorem runtimeOutcomeRel_terminal_left
     {target source : Assembly.Source.ExecutionOutcome}
@@ -146,20 +147,20 @@ private theorem certifiedTrace_output_entry_labelPc_zero
         (Assembly.MachineBlockDedup.entry_labelPc_zero_of_check checked).2
 
 private theorem fixedPointOptimize_entry_labelPc_zero
-    {entry : Assembly.Label} {source : Assembly.Program}
+    {useOpt : Bool} {entry : Assembly.Label} {source : Assembly.Program}
     (hSource : source.labelPc entry = some 0) :
-    (Assembly.MachineBlockDedup.fixedPointOptimize entry source).labelPc
+    (Assembly.MachineBlockDedup.fixedPointOptimizeMode useOpt entry source).labelPc
         entry =
       some 0 := by
   cases hCertify :
-      Assembly.MachineBlockDedup.certifyFixedPoint? entry source with
+      Assembly.MachineBlockDedup.certifyFixedPointMode? useOpt entry source with
   | none =>
-      simpa [Assembly.MachineBlockDedup.fixedPointOptimize, hCertify]
+      simpa [Assembly.MachineBlockDedup.fixedPointOptimizeMode, hCertify]
         using hSource
   | some certified =>
       have hTrace :=
         Assembly.MachineBlockDedup.fixedPointCertified_trace certified
-      simpa [Assembly.MachineBlockDedup.fixedPointOptimize, hCertify] using
+      simpa [Assembly.MachineBlockDedup.fixedPointOptimizeMode, hCertify] using
         certifiedTrace_output_entry_labelPc_zero hTrace hSource
 
 private theorem compactAssembly_openRunNResult_rel_of_fixedPoint
@@ -173,7 +174,7 @@ private theorem compactAssembly_openRunNResult_rel_of_fixedPoint
     (hFixed :
       Assembly.MachineBlockDedup.EntryRunResultRel
         compiled.certified.metadata.entry compiled.certified.target
-        (Assembly.MachineBlockDedup.fixedPointOptimize
+        (Assembly.MachineBlockDedup.fixedPointOptimizeMode compiled.useOpt
           compiled.certified.metadata.entry
           compiled.certified.target)) :
     Simulation.Interaction.Rel Assembly.Compact.RuntimeOutcomeRel
@@ -184,7 +185,7 @@ private theorem compactAssembly_openRunNResult_rel_of_fixedPoint
         compiled.certified.target fuel
         { state with pc := EvmYul.UInt256.ofNat 0 }) := by
   have hOptimizedEntry :=
-    fixedPointOptimize_entry_labelPc_zero hEntry
+    fixedPointOptimize_entry_labelPc_zero (useOpt := compiled.useOpt) hEntry
   have hOpen := hFixed.2 fuel state
   simpa [Solidity.Frontend.Object.compactAssembly,
     Assembly.MachineBlockDedup.entryState, hEntry, hOptimizedEntry,
@@ -211,7 +212,8 @@ private theorem compactAssembly_openRunNResult_rel
         { state with pc := EvmYul.UInt256.ofNat 0 }) := by
   exact
     compactAssembly_openRunNResult_rel_of_fixedPoint fuel state hEntry
-      Assembly.MachineBlockDedup.fixedPointOptimize_entryRunResultRel_unconditional
+      (Assembly.MachineBlockDedup.fixedPointOptimizeMode_entryRunResultRel_unconditional
+        (useOpt := compiled.useOpt))
 
 /-- Outcome relation obtained by horizontally composing the adjacent
 Yul-to-Functions and allocation-driven Functions-to-Expressions relations. -/
@@ -1897,6 +1899,7 @@ theorem yulToNormalizedStackAssemblyPrefixForward_reorder
           ⟨cfgDone, ⟨structuredDone, hStack, hPrefix⟩, hSimCfg⟩⟩
 
 theorem yulToNormalizedStackAssemblyPrefixForward_virtual
+    {useOpt : Bool}
     {profile : Yul.SolcValidation.DialectProfile}
     {sourceProgram : Yul.Program} {objects : Objects.Program}
     {normalized : Functions.Program}
@@ -1948,7 +1951,7 @@ theorem yulToNormalizedStackAssemblyPrefixForward_virtual
       (TypedCfg.ShuffleCanon.chainCanonProgram
         (TypedCfg.Peephole.preChainProgram cfg)).lower?.isSome)
     (hVirtual :
-      StackArtifact.virtualCertified? cfg = some artifact)
+      StackArtifact.virtualCertifiedMode? useOpt cfg = some artifact)
     (hGLower :
       (TypedCfg.Peephole.preChainProgram cfg).lower?.isSome)
     (hIndependent : cfg.ProgramCounterIndependent)
@@ -1984,9 +1987,9 @@ theorem yulToNormalizedStackAssemblyPrefixForward_virtual
       hYulInitial hYulDomain hStackInitial
       hGenerate hWellTyped hStructuredWF hFrameSafe
   obtain ⟨hCompile, hIndependentVirtual, hVirtualLeReordered⟩ :=
-    StackArtifact.virtualCertified?_parts hVirtual
+    StackArtifact.virtualCertifiedMode?_parts hVirtual
   have hTypedVirtual :
-      (StackArtifact.virtualProgram cfg).WellTyped :=
+      (StackArtifact.virtualProgramMode useOpt cfg).WellTyped :=
     TypedCfg.Program.compileCertified?_wellTyped hCompile
   have hTypedQ :
       (TypedCfg.Peephole.preChainProgram cfg).WellTyped :=
@@ -2017,7 +2020,7 @@ theorem yulToNormalizedStackAssemblyPrefixForward_virtual
       hChainLe
   have hVirtualLe :
       TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-          (StackArtifact.virtualProgram cfg) ≤
+          (StackArtifact.virtualProgramMode useOpt cfg) ≤
         TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget cfg :=
     le_trans hVirtualLeReordered hReorderedLe
   have hEntry :
@@ -2030,7 +2033,7 @@ theorem yulToNormalizedStackAssemblyPrefixForward_virtual
   have hFuelLe :
       budget *
           TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-            (StackArtifact.virtualProgram cfg) ≤
+            (StackArtifact.virtualProgramMode useOpt cfg) ≤
         budget *
           TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget cfg :=
     Nat.mul_le_mul_left _ hVirtualLe
@@ -2050,11 +2053,12 @@ theorem yulToNormalizedStackAssemblyPrefixForward_virtual
     rw [hEntryInit]
     exact Structured.TypedCfgPreservation.StateRel.initial _
   have hEntrySeed :
-      TypedCfg.Peephole.VirtualCombinedStepRelEff
+      TypedCfg.Peephole.VirtualCombinedStepRelEff useOpt
         (source := expressions.toStructured) (cfg := cfg)
         generated.calls cfg.entry
         expressionsState.evm expressionsState.evm :=
     TypedCfg.Peephole.virtualCombinedStepRelEff_entry_of_generated
+        (useOpt := useOpt)
       generated hEntrySeedRel
   refine ⟨structuredFuel, generated, ?_⟩
   apply Simulation.Interaction.ForwardRel.of_executes_or_follows
@@ -2079,7 +2083,7 @@ theorem yulToNormalizedStackAssemblyPrefixForward_virtual
       Simulation.Interaction.Rel.executes hCongr hCfgExec
     have hFollowVirtual : Simulation.Interaction.Follows
         (TypedCfg.InteractionSemantics.Program.openRunNPrefix
-          (StackArtifact.virtualProgram cfg)
+          (StackArtifact.virtualProgramMode useOpt cfg)
           budget cfg.entry expressionsState.evm)
         transcript :=
       Simulation.Interaction.Follows.prefix_of_append
@@ -2181,13 +2185,13 @@ theorem yulToNormalizedStackAssemblyPrefixForward_virtual
         have hEq :
             budget *
                 TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-                  (StackArtifact.virtualProgram cfg) +
+                  (StackArtifact.virtualProgramMode useOpt cfg) +
               (budget *
                   TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
                     cfg -
                 budget *
                   TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-                    (StackArtifact.virtualProgram cfg)) =
+                    (StackArtifact.virtualProgramMode useOpt cfg)) =
               budget *
                 TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
                   cfg :=
@@ -2215,6 +2219,7 @@ theorem yulToNormalizedStackAssemblyPrefixForward_virtual
 /-- Dispatcher (design (ii) fallback) for
 `yulToNormalizedStackAssemblyPrefixForward`. -/
 theorem yulToNormalizedStackAssemblyPrefixForward
+    {useOpt : Bool}
     {profile : Yul.SolcValidation.DialectProfile}
     {sourceProgram : Yul.Program} {objects : Objects.Program}
     {normalized : Functions.Program}
@@ -2256,7 +2261,7 @@ theorem yulToNormalizedStackAssemblyPrefixForward
     (hWellTyped : cfg.WellTyped)
     (hStructuredWF : expressions.toStructured.WF)
     (hFrameSafe : expressions.toStructured.FrameSafe)
-    (hCompile : StackArtifact.CertifiedChoice cfg artifact)
+    (hCompile : StackArtifact.CertifiedChoiceMode useOpt cfg artifact)
     (hIndependent : cfg.ProgramCounterIndependent)
     (hAssemblyPc : assemblyState.pc = EvmYul.UInt256.ofNat 0)
     (hAssemblyInitial :
@@ -2321,7 +2326,7 @@ theorem yulToNormalizedStackAssemblyPrefixForward
           rw [hReorder] at hArtEq
           simp only [Option.elim] at hArtEq
           cases hVirtual :
-              StackArtifact.virtualCertified? cfg with
+              StackArtifact.virtualCertifiedMode? useOpt cfg with
           | none =>
               rw [hVirtual, Option.getD_none] at hArtEq
               subst hArtEq
@@ -2669,6 +2674,7 @@ theorem StructuredBytecodeDoneRel.targetFinished
       hSafe hAssembly
 
 private theorem structuredToAssemblySource_virtual_core
+    {useOpt : Bool}
     {source : Structured.Program}
     {entryShapes : Structured.TypedCfgCompiler.ProcEntryShapes}
     {cfg : TypedCfg.Program}
@@ -2683,7 +2689,7 @@ private theorem structuredToAssemblySource_virtual_core
       (TypedCfg.ShuffleCanon.chainCanonProgram
         (TypedCfg.Peephole.preChainProgram cfg)).lower?.isSome)
     (hVirtual :
-      StackArtifact.virtualCertified? cfg = some artifact)
+      StackArtifact.virtualCertifiedMode? useOpt cfg = some artifact)
     (hGLower :
       (TypedCfg.Peephole.preChainProgram cfg).lower?.isSome)
     (hWellTyped : cfg.WellTyped)
@@ -2721,9 +2727,9 @@ private theorem structuredToAssemblySource_virtual_core
     cfgFuel *
       TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget cfg
   obtain ⟨hCompile, hIndependentVirtual, hVirtualLeReordered⟩ :=
-    StackArtifact.virtualCertified?_parts hVirtual
+    StackArtifact.virtualCertifiedMode?_parts hVirtual
   have hTypedVirtual :
-      (StackArtifact.virtualProgram cfg).WellTyped :=
+      (StackArtifact.virtualProgramMode useOpt cfg).WellTyped :=
     TypedCfg.Program.compileCertified?_wellTyped hCompile
   have hTypedQ :
       (TypedCfg.Peephole.preChainProgram cfg).WellTyped :=
@@ -2754,7 +2760,7 @@ private theorem structuredToAssemblySource_virtual_core
       hChainLe
   have hVirtualLe :
       TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-          (StackArtifact.virtualProgram cfg) ≤
+          (StackArtifact.virtualProgramMode useOpt cfg) ≤
         TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget cfg :=
     le_trans hVirtualLeReordered hReorderedLe
   obtain ⟨generated, hStructuredFor⟩ :=
@@ -2780,11 +2786,12 @@ private theorem structuredToAssemblySource_virtual_core
       generated hSourceWF hWellTyped hIndependent hTypedVirtual
       cfgFuel cfg.entry cfgState cfgState
       (TypedCfg.Peephole.virtualCombinedStepRelEff_entry_of_generated
+        (useOpt := useOpt)
         generated hStructuredInitial)
   have hCfgSafeAtEntryVirtual : Simulation.Interaction.AllDone
       TypedCfg.InteractionSemantics.Program.AssemblySafeHalted
       (TypedCfg.InteractionSemantics.Program.openRunN
-        (StackArtifact.virtualProgram cfg)
+        (StackArtifact.virtualProgramMode useOpt cfg)
         cfgFuel cfg.entry cfgState) := by
     have hStrong :=
       Simulation.Interaction.Rel.strengthen_left
@@ -2801,7 +2808,7 @@ private theorem structuredToAssemblySource_virtual_core
   have hFuelLe :
       cfgFuel *
           TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-            (StackArtifact.virtualProgram cfg) ≤
+            (StackArtifact.virtualProgramMode useOpt cfg) ≤
         cfgFuel *
           TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget cfg :=
     Nat.mul_le_mul_left _ hVirtualLe
@@ -2811,7 +2818,7 @@ private theorem structuredToAssemblySource_virtual_core
         artifact.target
         (cfgFuel *
           TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-            (StackArtifact.virtualProgram cfg))
+            (StackArtifact.virtualProgramMode useOpt cfg))
         assemblyState) := by
     have hStrong :=
       Simulation.Interaction.Rel.strengthen_left
@@ -3463,6 +3470,7 @@ theorem structuredToEncodedBytecode_reorder
     Simulation.Interaction.Rel.trans hStructured hCfgBytecode
 
 theorem structuredToEncodedBytecode_virtual
+    {useOpt : Bool}
     {source : Structured.Program}
     {entryShapes : Structured.TypedCfgCompiler.ProcEntryShapes}
     {cfg : TypedCfg.Program}
@@ -3478,7 +3486,7 @@ theorem structuredToEncodedBytecode_virtual
       (TypedCfg.ShuffleCanon.chainCanonProgram
         (TypedCfg.Peephole.preChainProgram cfg)).lower?.isSome)
     (hVirtual :
-      StackArtifact.virtualCertified? cfg = some artifact)
+      StackArtifact.virtualCertifiedMode? useOpt cfg = some artifact)
     (hGLower :
       (TypedCfg.Peephole.preChainProgram cfg).lower?.isSome)
     (hWellTyped : cfg.WellTyped)
@@ -3550,6 +3558,7 @@ theorem structuredToEncodedBytecode_virtual
 /-- Dispatcher (design (ii) fallback): the chain-canonicalised certificate when
 `chainCanonProgram Q` lowers, else the seam certificate. -/
 theorem structuredToEncodedBytecode
+    {useOpt : Bool}
     {source : Structured.Program}
     {entryShapes : Structured.TypedCfgCompiler.ProcEntryShapes}
     {cfg : TypedCfg.Program}
@@ -3561,7 +3570,7 @@ theorem structuredToEncodedBytecode
     (hGenerate :
       Structured.TypedCfgCompiler.generateWithProcEntryShapes?
           source entryShapes = some cfg)
-    (hCompile : StackArtifact.CertifiedChoice cfg artifact)
+    (hCompile : StackArtifact.CertifiedChoiceMode useOpt cfg artifact)
     (hWellTyped : cfg.WellTyped)
     (hSourceWF : source.WF)
     (hFrameSafe : source.FrameSafe)
@@ -3636,7 +3645,7 @@ theorem structuredToEncodedBytecode
           rw [hReorder] at hArtEq
           simp only [Option.elim] at hArtEq
           cases hVirtual :
-              StackArtifact.virtualCertified? cfg with
+              StackArtifact.virtualCertifiedMode? useOpt cfg with
           | none =>
               rw [hVirtual, Option.getD_none] at hArtEq
               subst hArtEq
@@ -4185,6 +4194,7 @@ theorem structuredToAssemblySource_reorder
     Simulation.Interaction.Rel.trans hStructured hCfgAssembly
 
 theorem structuredToAssemblySource_virtual
+    {useOpt : Bool}
     {source : Structured.Program}
     {entryShapes : Structured.TypedCfgCompiler.ProcEntryShapes}
     {cfg : TypedCfg.Program}
@@ -4199,7 +4209,7 @@ theorem structuredToAssemblySource_virtual
       (TypedCfg.ShuffleCanon.chainCanonProgram
         (TypedCfg.Peephole.preChainProgram cfg)).lower?.isSome)
     (hVirtual :
-      StackArtifact.virtualCertified? cfg = some artifact)
+      StackArtifact.virtualCertifiedMode? useOpt cfg = some artifact)
     (hGLower :
       (TypedCfg.Peephole.preChainProgram cfg).lower?.isSome)
     (hWellTyped : cfg.WellTyped)
@@ -4237,9 +4247,9 @@ theorem structuredToAssemblySource_virtual
     cfgFuel *
       TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget cfg
   obtain ⟨hCompile, hIndependentVirtual, hVirtualLeReordered⟩ :=
-    StackArtifact.virtualCertified?_parts hVirtual
+    StackArtifact.virtualCertifiedMode?_parts hVirtual
   have hTypedVirtual :
-      (StackArtifact.virtualProgram cfg).WellTyped :=
+      (StackArtifact.virtualProgramMode useOpt cfg).WellTyped :=
     TypedCfg.Program.compileCertified?_wellTyped hCompile
   have hTypedQ :
       (TypedCfg.Peephole.preChainProgram cfg).WellTyped :=
@@ -4270,7 +4280,7 @@ theorem structuredToAssemblySource_virtual
       hChainLe
   have hVirtualLe :
       TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-          (StackArtifact.virtualProgram cfg) ≤
+          (StackArtifact.virtualProgramMode useOpt cfg) ≤
         TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget cfg :=
     le_trans hVirtualLeReordered hReorderedLe
   obtain ⟨generated, hStructuredFor⟩ :=
@@ -4296,11 +4306,12 @@ theorem structuredToAssemblySource_virtual
       generated hSourceWF hWellTyped hIndependent hTypedVirtual
       cfgFuel cfg.entry cfgState cfgState
       (TypedCfg.Peephole.virtualCombinedStepRelEff_entry_of_generated
+        (useOpt := useOpt)
         generated hStructuredInitial)
   have hCfgSafeAtEntryVirtual : Simulation.Interaction.AllDone
       TypedCfg.InteractionSemantics.Program.AssemblySafeHalted
       (TypedCfg.InteractionSemantics.Program.openRunN
-        (StackArtifact.virtualProgram cfg)
+        (StackArtifact.virtualProgramMode useOpt cfg)
         cfgFuel cfg.entry cfgState) := by
     have hStrong :=
       Simulation.Interaction.Rel.strengthen_left
@@ -4317,7 +4328,7 @@ theorem structuredToAssemblySource_virtual
   have hFuelLe :
       cfgFuel *
           TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-            (StackArtifact.virtualProgram cfg) ≤
+            (StackArtifact.virtualProgramMode useOpt cfg) ≤
         cfgFuel *
           TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget cfg :=
     Nat.mul_le_mul_left _ hVirtualLe
@@ -4327,7 +4338,7 @@ theorem structuredToAssemblySource_virtual
         artifact.target
         (cfgFuel *
           TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-            (StackArtifact.virtualProgram cfg))
+            (StackArtifact.virtualProgramMode useOpt cfg))
         assemblyState) := by
     have hStrong :=
       Simulation.Interaction.Rel.strengthen_left
@@ -4370,6 +4381,7 @@ theorem structuredToAssemblySource_virtual
 
 /-- Dispatcher (design (ii) fallback) for `structuredToAssemblySource`. -/
 theorem structuredToAssemblySource
+    {useOpt : Bool}
     {source : Structured.Program}
     {entryShapes : Structured.TypedCfgCompiler.ProcEntryShapes}
     {cfg : TypedCfg.Program}
@@ -4380,7 +4392,7 @@ theorem structuredToAssemblySource
     (hGenerate :
       Structured.TypedCfgCompiler.generateWithProcEntryShapes?
           source entryShapes = some cfg)
-    (hCompile : StackArtifact.CertifiedChoice cfg artifact)
+    (hCompile : StackArtifact.CertifiedChoiceMode useOpt cfg artifact)
     (hWellTyped : cfg.WellTyped)
     (hSourceWF : source.WF)
     (hFrameSafe : source.FrameSafe)
@@ -4448,7 +4460,7 @@ theorem structuredToAssemblySource
           rw [hReorder] at hArtEq
           simp only [Option.elim] at hArtEq
           cases hVirtual :
-              StackArtifact.virtualCertified? cfg with
+              StackArtifact.virtualCertifiedMode? useOpt cfg with
           | none =>
               rw [hVirtual, Option.getD_none] at hArtEq
               subst hArtEq
@@ -4987,6 +4999,7 @@ theorem structuredToAssemblySourceFinished_reorder
     Simulation.Interaction.Rel.trans hStructured hCfgAssembly
 
 theorem structuredToAssemblySourceFinished_virtual
+    {useOpt : Bool}
     {source : Structured.Program}
     {entryShapes : Structured.TypedCfgCompiler.ProcEntryShapes}
     {cfg : TypedCfg.Program}
@@ -5001,7 +5014,7 @@ theorem structuredToAssemblySourceFinished_virtual
       (TypedCfg.ShuffleCanon.chainCanonProgram
         (TypedCfg.Peephole.preChainProgram cfg)).lower?.isSome)
     (hVirtual :
-      StackArtifact.virtualCertified? cfg = some artifact)
+      StackArtifact.virtualCertifiedMode? useOpt cfg = some artifact)
     (hGLower :
       (TypedCfg.Peephole.preChainProgram cfg).lower?.isSome)
     (hWellTyped : cfg.WellTyped)
@@ -5039,9 +5052,9 @@ theorem structuredToAssemblySourceFinished_virtual
     cfgFuel *
       TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget cfg
   obtain ⟨hCompile, hIndependentVirtual, hVirtualLeReordered⟩ :=
-    StackArtifact.virtualCertified?_parts hVirtual
+    StackArtifact.virtualCertifiedMode?_parts hVirtual
   have hTypedVirtual :
-      (StackArtifact.virtualProgram cfg).WellTyped :=
+      (StackArtifact.virtualProgramMode useOpt cfg).WellTyped :=
     TypedCfg.Program.compileCertified?_wellTyped hCompile
   have hTypedQ :
       (TypedCfg.Peephole.preChainProgram cfg).WellTyped :=
@@ -5072,7 +5085,7 @@ theorem structuredToAssemblySourceFinished_virtual
       hChainLe
   have hVirtualLe :
       TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-          (StackArtifact.virtualProgram cfg) ≤
+          (StackArtifact.virtualProgramMode useOpt cfg) ≤
         TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget cfg :=
     le_trans hVirtualLeReordered hReorderedLe
   obtain ⟨generated, hStructuredFor⟩ :=
@@ -5098,11 +5111,12 @@ theorem structuredToAssemblySourceFinished_virtual
       generated hSourceWF hWellTyped hIndependent hTypedVirtual
       cfgFuel cfg.entry cfgState cfgState
       (TypedCfg.Peephole.virtualCombinedStepRelEff_entry_of_generated
+        (useOpt := useOpt)
         generated hStructuredInitial)
   have hCfgSafeAtEntryVirtual : Simulation.Interaction.AllDone
       TypedCfg.InteractionSemantics.Program.AssemblySafeFinished
       (TypedCfg.InteractionSemantics.Program.openRunN
-        (StackArtifact.virtualProgram cfg)
+        (StackArtifact.virtualProgramMode useOpt cfg)
         cfgFuel cfg.entry cfgState) := by
     have hStrong :=
       Simulation.Interaction.Rel.strengthen_left
@@ -5119,7 +5133,7 @@ theorem structuredToAssemblySourceFinished_virtual
   have hFuelLe :
       cfgFuel *
           TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-            (StackArtifact.virtualProgram cfg) ≤
+            (StackArtifact.virtualProgramMode useOpt cfg) ≤
         cfgFuel *
           TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget cfg :=
     Nat.mul_le_mul_left _ hVirtualLe
@@ -5129,7 +5143,7 @@ theorem structuredToAssemblySourceFinished_virtual
         artifact.target
         (cfgFuel *
           TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-            (StackArtifact.virtualProgram cfg))
+            (StackArtifact.virtualProgramMode useOpt cfg))
         assemblyState) := by
     have hStrong :=
       Simulation.Interaction.Rel.strengthen_left
@@ -5167,6 +5181,7 @@ theorem structuredToAssemblySourceFinished_virtual
 
 /-- Dispatcher (design (ii) fallback) for `structuredToAssemblySourceFinished`. -/
 theorem structuredToAssemblySourceFinished
+    {useOpt : Bool}
     {source : Structured.Program}
     {entryShapes : Structured.TypedCfgCompiler.ProcEntryShapes}
     {cfg : TypedCfg.Program}
@@ -5177,7 +5192,7 @@ theorem structuredToAssemblySourceFinished
     (hGenerate :
       Structured.TypedCfgCompiler.generateWithProcEntryShapes?
           source entryShapes = some cfg)
-    (hCompile : StackArtifact.CertifiedChoice cfg artifact)
+    (hCompile : StackArtifact.CertifiedChoiceMode useOpt cfg artifact)
     (hWellTyped : cfg.WellTyped)
     (hSourceWF : source.WF)
     (hFrameSafe : source.FrameSafe)
@@ -5245,7 +5260,7 @@ theorem structuredToAssemblySourceFinished
           rw [hReorder] at hArtEq
           simp only [Option.elim] at hArtEq
           cases hVirtual :
-              StackArtifact.virtualCertified? cfg with
+              StackArtifact.virtualCertifiedMode? useOpt cfg with
           | none =>
               rw [hVirtual, Option.getD_none] at hArtEq
               subst hArtEq
@@ -5317,6 +5332,7 @@ theorem YulStackBytecodeDoneRel.targetTerminal
     using hStackHalted
 
 theorem yulStackToEncodedBytecode
+    {useOpt : Bool}
     {profile : Yul.SolcValidation.DialectProfile}
     {sourceProgram : Yul.Program} {objects : Objects.Program}
     {locals : Locals.Program} {expressions : Expressions.Program}
@@ -5352,7 +5368,7 @@ theorem yulStackToEncodedBytecode
     (hGenerate :
       Structured.TypedCfgCompiler.generateWithProcEntryShapes?
           expressions.toStructured entryShapes = some cfg)
-    (hCompile : StackArtifact.CertifiedChoice cfg artifact)
+    (hCompile : StackArtifact.CertifiedChoiceMode useOpt cfg artifact)
     (hWellTyped : cfg.WellTyped)
     (hStructuredWF : expressions.toStructured.WF)
     (hFrameSafe : expressions.toStructured.FrameSafe)
@@ -5420,6 +5436,7 @@ theorem yulStackToEncodedBytecode
 /-- Checked stack-allocation route through the logical Assembly source
 semantics. Physical byte encodings compose below this theorem. -/
 theorem yulStackToAssemblySource
+    {useOpt : Bool}
     {profile : Yul.SolcValidation.DialectProfile}
     {sourceProgram : Yul.Program} {objects : Objects.Program}
     {locals : Locals.Program} {expressions : Expressions.Program}
@@ -5454,7 +5471,7 @@ theorem yulStackToAssemblySource
     (hGenerate :
       Structured.TypedCfgCompiler.generateWithProcEntryShapes?
           expressions.toStructured entryShapes = some cfg)
-    (hCompile : StackArtifact.CertifiedChoice cfg artifact)
+    (hCompile : StackArtifact.CertifiedChoiceMode useOpt cfg artifact)
     (hWellTyped : cfg.WellTyped)
     (hStructuredWF : expressions.toStructured.WF)
     (hFrameSafe : expressions.toStructured.FrameSafe)
@@ -5515,6 +5532,7 @@ theorem yulStackToAssemblySource
 /-- The checked Functions normalization composed horizontally before the
 stack allocator and the existing lower Assembly source theorem. -/
 theorem yulNormalizedStackToAssemblySource
+    {useOpt : Bool}
     {profile : Yul.SolcValidation.DialectProfile}
     {sourceProgram : Yul.Program} {objects : Objects.Program}
     {normalized : Functions.Program}
@@ -5552,7 +5570,7 @@ theorem yulNormalizedStackToAssemblySource
     (hGenerate :
       Structured.TypedCfgCompiler.generateWithProcEntryShapes?
           expressions.toStructured entryShapes = some cfg)
-    (hCompile : StackArtifact.CertifiedChoice cfg artifact)
+    (hCompile : StackArtifact.CertifiedChoiceMode useOpt cfg artifact)
     (hWellTyped : cfg.WellTyped)
     (hStructuredWF : expressions.toStructured.WF)
     (hFrameSafe : expressions.toStructured.FrameSafe)
@@ -5615,6 +5633,7 @@ source semantics. Every compiler artifact is discharged by its adjacent
 owner, and the computed allocation budget cannot truncate a finished source
 branch. -/
 theorem yulNormalizedStackToAssemblySourceFinished
+    {useOpt : Bool}
     {profile : Yul.SolcValidation.DialectProfile}
     {sourceProgram : Yul.Program} {objects : Objects.Program}
     {normalized : Functions.Program}
@@ -5652,7 +5671,7 @@ theorem yulNormalizedStackToAssemblySourceFinished
     (hGenerate :
       Structured.TypedCfgCompiler.generateWithProcEntryShapes?
           expressions.toStructured entryShapes = some cfg)
-    (hCompile : StackArtifact.CertifiedChoice cfg artifact)
+    (hCompile : StackArtifact.CertifiedChoiceMode useOpt cfg artifact)
     (hWellTyped : cfg.WellTyped)
     (hStructuredWF : expressions.toStructured.WF)
     (hFrameSafe : expressions.toStructured.FrameSafe)
@@ -5866,9 +5885,9 @@ theorem compiledVerifiedStackCodeToRawBytecodeForward
       hExpressions, hStructuredWF, _hShapes, hGenerate, hWellTyped,
       hIndependent, hCertified, _hTarget, _hWindow, hNormalizedAccepted,
       _hSourceAccepted⟩ :=
-    Compiler.StackArtifact.compile?_parts hStackArtifact
-  have hAssembly := Compiler.StackArtifact.compile?_assembly hStackArtifact
-  have hFrameSafe := Compiler.StackArtifact.compile?_frameSafe hStackArtifact
+    Compiler.StackArtifact.compileMode?_parts hStackArtifact
+  have hAssembly := Compiler.StackArtifact.compileMode?_assembly hStackArtifact
+  have hFrameSafe := Compiler.StackArtifact.compileMode?_frameSafe hStackArtifact
   let targetState : Assembly.EVMState :=
     { expressionsState.evm with pc := EvmYul.UInt256.ofNat 0 }
   have hAssemblyInitial : Assembly.SameRuntimeData expressionsState.evm
@@ -6297,10 +6316,10 @@ theorem compiledVerifiedStackCodeToRawBytecode
       hExpressions, hStructuredWF, _hShapes, hGenerate, hWellTyped,
       hIndependent, hCertified, _hTarget, _hWindow, hNormalizedAccepted,
       _hSourceAccepted⟩ :=
-    Compiler.StackArtifact.compile?_parts hStackArtifact
-  have hAssembly := Compiler.StackArtifact.compile?_assembly hStackArtifact
+    Compiler.StackArtifact.compileMode?_parts hStackArtifact
+  have hAssembly := Compiler.StackArtifact.compileMode?_assembly hStackArtifact
   have hFrameSafe :=
-    Compiler.StackArtifact.compile?_frameSafe hStackArtifact
+    Compiler.StackArtifact.compileMode?_frameSafe hStackArtifact
   obtain ⟨structuredFuel, generated, hAssemblySource⟩ :=
     yulNormalizedStackToAssemblySource decomposition hProgramOk hNormalize
       hNormalizedAccepted.1 hNormalizedAccepted.2 hNormalizedSupported
@@ -6399,10 +6418,10 @@ theorem compiledVerifiedStackCodeToRawBytecodeFinished
       hExpressions, hStructuredWF, _hShapes, hGenerate, hWellTyped,
       hIndependent, hCertified, _hTarget, _hWindow, hNormalizedAccepted,
       _hSourceAccepted⟩ :=
-    Compiler.StackArtifact.compile?_parts hStackArtifact
-  have hAssembly := Compiler.StackArtifact.compile?_assembly hStackArtifact
+    Compiler.StackArtifact.compileMode?_parts hStackArtifact
+  have hAssembly := Compiler.StackArtifact.compileMode?_assembly hStackArtifact
   have hFrameSafe :=
-    Compiler.StackArtifact.compile?_frameSafe hStackArtifact
+    Compiler.StackArtifact.compileMode?_frameSafe hStackArtifact
   obtain ⟨structuredFuel, generated, hAssemblySource,
       hAssemblyFinished⟩ :=
     yulNormalizedStackToAssemblySourceFinished decomposition hProgramOk

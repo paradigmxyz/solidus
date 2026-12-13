@@ -870,6 +870,61 @@ theorem openStep_stripMetadataProgram_congr
         (List.forall_iff_forall_mem.mp hIndependent) block hMem
       exact openRun_stripBlock_congr block hBlockTyped hBlockIndep hRel
 
+def stripBlockMode (useOpt : Bool) (block : Block) : Block :=
+  if useOpt then stripBlock block else block
+
+def stripMetadataProgramMode (useOpt : Bool) (program : Program) : Program :=
+  if useOpt then stripMetadataProgram program else program
+
+@[simp] theorem stripBlockMode_input (useOpt : Bool) (b : Block) :
+    (stripBlockMode useOpt b).input = b.input := by
+  cases useOpt <;> simp [stripBlockMode]
+
+@[simp] theorem stripMetadataProgramMode_entry (useOpt : Bool) (p : Program) :
+    (stripMetadataProgramMode useOpt p).entry = p.entry := by
+  cases useOpt <;> simp [stripMetadataProgramMode]
+
+theorem findBlock?_stripMetadataProgramMode (useOpt : Bool) (program : Program) (label : Label) :
+    (stripMetadataProgramMode useOpt program).findBlock? label =
+      (program.findBlock? label).map (stripBlockMode useOpt) := by
+  cases useOpt with
+  | true => simpa [stripMetadataProgramMode, stripBlockMode] using findBlock?_stripMetadataProgram program label
+  | false => cases h : program.findBlock? label <;> simp [stripMetadataProgramMode, stripBlockMode, h]
+
+theorem hasRuntimeEvent_of_stripBlockMode {useOpt : Bool} {b : Block}
+    (h : VirtualStack.hasRuntimeEvent (stripBlockMode useOpt b) = true) :
+    VirtualStack.hasRuntimeEvent b = true := by
+  cases useOpt with
+  | true => exact hasRuntimeEvent_of_stripBlock (by simpa [stripBlockMode] using h)
+  | false => simpa [stripBlockMode] using h
+
+theorem stripMetadataProgramMode_wellTyped {useOpt : Bool} {program : Program}
+    (h : program.WellTyped) :
+    (stripMetadataProgramMode useOpt program).WellTyped := by
+  cases useOpt with
+  | true => exact stripMetadataProgram_wellTyped h
+  | false => exact h
+
+theorem stripMetadataProgramMode_programCounterIndependent {useOpt : Bool} {program : Program}
+    (h : program.ProgramCounterIndependent) :
+    (stripMetadataProgramMode useOpt program).ProgramCounterIndependent := by
+  cases useOpt with
+  | true => exact stripMetadataProgram_programCounterIndependent h
+  | false => exact h
+
+theorem openStep_stripMetadataProgramMode_congr
+    {useOpt : Bool} {program : Program} {label : Label}
+    {state1 state2 : EVMState}
+    (hTyped : program.WellTyped)
+    (hIndependent : program.ProgramCounterIndependent)
+    (hRel : SameRuntimeData state1 state2) :
+    Simulation.Interaction.Rel InteractionCongruence.Block.RuntimeOutcomeRel
+      (InteractionSemantics.Program.openStep program label state1)
+      (InteractionSemantics.Program.openStep (stripMetadataProgramMode useOpt program) label state2) := by
+  cases useOpt with
+  | true => exact openStep_stripMetadataProgram_congr hTyped hIndependent hRel
+  | false => exact InteractionCongruence.Program.openStep_runtimeRel hTyped hIndependent hRel
+
 /-! ## Unconditional post-virtual metadata stripping (`stripAllBlocksProgram`) -/
 
 def stripBlockUncond (block : Block) : Block :=

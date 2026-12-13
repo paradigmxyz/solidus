@@ -1107,14 +1107,14 @@ theorem compile?_byteDiff_of_differingPushPcs
 decomposition against its marker compile -/
 
 private theorem immutablePushPlanFor?_markerTarget
-    {object : Object} {context : ObjectBuiltinContext}
+    {useOpt : Bool} {object : Object} {context : ObjectBuiltinContext}
     {actual : Assembly.Program} {plan : Object.ImmutablePushPlan}
     {markerTarget : Assembly.Program}
-    (hPlan : object.immutablePushPlanFor? context actual = some plan)
+    (hPlan : object.immutablePushPlanForMode? useOpt context actual = some plan)
     (hTarget : plan.markerTarget? = some markerTarget) :
     Assembly.Compact.differingPushPcs? actual markerTarget =
       some plan.pinnedPushPcs := by
-  unfold Object.immutablePushPlanFor? at hPlan
+  unfold Object.immutablePushPlanForMode? at hPlan
   dsimp only [] at hPlan
   split at hPlan
   · simp only [Option.some.injEq] at hPlan
@@ -1889,21 +1889,21 @@ theorem Object.immutablePatchChecked?_some_elim
 /-! ### Push-plan extraction -/
 
 private theorem immutablePushPlanFor?_nilNames
-    {object : Object} {context : ObjectBuiltinContext}
+    {useOpt : Bool} {object : Object} {context : ObjectBuiltinContext}
     {actual : Assembly.Program} {plan : Object.ImmutablePushPlan}
     (hNames : object.loadImmutableNames = [])
-    (hPlan : object.immutablePushPlanFor? context actual = some plan) :
+    (hPlan : object.immutablePushPlanForMode? useOpt context actual = some plan) :
     plan = { pinnedPushPcs := [], markerTarget? := none } := by
-  unfold Object.immutablePushPlanFor? at hPlan
+  unfold Object.immutablePushPlanForMode? at hPlan
   rw [hNames] at hPlan
   simp only [Option.some.injEq] at hPlan
   exact hPlan.symm
 
 private theorem immutablePushPlanFor?_marker_chain
-    {object : Object} {context : ObjectBuiltinContext}
+    {useOpt : Bool} {object : Object} {context : ObjectBuiltinContext}
     {actual : Assembly.Program} {plan : Object.ImmutablePushPlan}
     {markerTarget : Assembly.Program}
-    (hPlan : object.immutablePushPlanFor? context actual = some plan)
+    (hPlan : object.immutablePushPlanForMode? useOpt context actual = some plan)
     (hTarget : plan.markerTarget? = some markerTarget) :
     Assembly.Compact.differingPushPcs? actual markerTarget =
         some plan.pinnedPushPcs ∧
@@ -1915,13 +1915,13 @@ private theorem immutablePushPlanFor?_marker_chain
                   object.loadImmutableNames } = some resolved ∧
         resolved.toSolcYulOrderedProgram? = some ordered ∧
         ordered.toObjects? = some lower ∧
-        Compiler.StackArtifact.compile? lower.toFunctions =
+        Compiler.StackArtifact.compileMode? useOpt lower.toFunctions =
           some compiledMarker ∧
         markerTarget =
-          Assembly.MachineBlockDedup.fixedPointOptimize
+          Assembly.MachineBlockDedup.fixedPointOptimizeMode useOpt
             compiledMarker.certified.metadata.entry
             compiledMarker.certified.target := by
-  unfold Object.immutablePushPlanFor? at hPlan
+  unfold Object.immutablePushPlanForMode? at hPlan
   dsimp only [] at hPlan
   split at hPlan
   · simp only [Option.some.injEq] at hPlan
@@ -2043,6 +2043,7 @@ theorem Object.patchImmutables_compileWithImmutableValues?_ofCompile
       subst hCompEq
       have hMtEq : mtB = mtV := by
         rw [hMtB, hMtV]
+        rfl
       -- Gate facts for both compiles.
       obtain ⟨hPinsB, _hBoundB, hPatchB⟩ :=
         Object.immutablePatchChecked?_some_elim hTgtB hGateB

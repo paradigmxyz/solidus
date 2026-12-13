@@ -22,30 +22,32 @@ namespace Peephole
 open Assembly (EVMState SameRuntimeData)
 open InteractionCongruence
 
+variable {useOpt : Bool}
+
 abbrev virtualBase (cfg : Program) : Program :=
   ConstTrueBranch.optimizedProgram
     (ShuffleCanon.chainCanonProgram (preChainProgram cfg))
 
-abbrev virtualStripped (cfg : Program) : Program :=
-  MetadataStrip.stripMetadataProgram (virtualBase cfg)
+abbrev virtualStripped (useOpt : Bool) (cfg : Program) : Program :=
+  MetadataStrip.stripMetadataProgramMode useOpt (virtualBase cfg)
 
-abbrev virtualSingles (cfg : Program) : Program :=
-  PostVirtualCleanup.canonSinglesProgram (virtualStripped cfg)
+abbrev virtualSingles (useOpt : Bool) (cfg : Program) : Program :=
+  PostVirtualCleanup.canonSinglesProgramMode useOpt (virtualStripped useOpt cfg)
 
-abbrev virtualProgram (cfg : Program) : Program :=
-  PostVirtualCleanup.fullVirtualTransform (virtualBase cfg)
+abbrev virtualProgram (useOpt : Bool) (cfg : Program) : Program :=
+  PostVirtualCleanup.fullVirtualTransformMode useOpt (virtualBase cfg)
 
 @[simp] theorem virtualBase_entry (cfg : Program) :
     (virtualBase cfg).entry = cfg.entry := by
   simp [virtualBase, ConstTrueBranch.optimizedProgram,
     preChainProgram]
 
-@[simp] theorem virtualSingles_entry (cfg : Program) :
-    (virtualSingles cfg).entry = cfg.entry := by
+@[simp] theorem virtualSingles_entry (useOpt : Bool) (cfg : Program) :
+    (virtualSingles useOpt cfg).entry = cfg.entry := by
   simp [virtualSingles]
 
-@[simp] theorem virtualProgram_entry (cfg : Program) :
-    (virtualProgram cfg).entry = cfg.entry := by
+@[simp] theorem virtualProgram_entry (useOpt : Bool) (cfg : Program) :
+    (virtualProgram useOpt cfg).entry = cfg.entry := by
   simp [virtualProgram]
 
 theorem VirtualStack.hasRuntimeEvent_eq_false_of_chainInstr
@@ -230,7 +232,7 @@ theorem stackRealizes_virtualLeft_of_chainCombined
     (hFind :
       (virtualBase cfg).findBlock? label = some block)
     (hVirtual :
-      (VirtualStack.editTable (virtualBase cfg)).lookup block.label =
+      (VirtualStack.editTableMode useOpt (virtualBase cfg)).lookup block.label =
         some (.left choice)) :
     StackRealizes block.input constState := by
   have hBlock : block ∈ (virtualBase cfg).blocks := by
@@ -250,7 +252,7 @@ theorem stackRealizes_virtualLeft_of_chainCombined
   exact hValid.leftHasEvent
 
 /-- Source-to-virtual invariant carried at every reached block entry. -/
-def VirtualCombinedStepRelEff {source : Structured.Program}
+def VirtualCombinedStepRelEff (useOpt : Bool) {source : Structured.Program}
     {cfg : Program}
     (calls : List Structured.TypedCfgCompiler.DispatchSite)
     (label : Label) (sourceState finalState : EVMState) : Prop :=
@@ -259,13 +261,13 @@ def VirtualCombinedStepRelEff {source : Structured.Program}
         calls label sourceState chainState ∧
       SameRuntimeData chainState constState ∧
       SameRuntimeData constState singleState ∧
-      VirtualStack.CanonStepRel
-        (virtualSingles cfg) label singleState virtualState ∧
-      PostVirtualCleanup.CheckedPostStepRel
-        (VirtualStack.canonProgram (virtualSingles cfg)) label virtualState finalState
+      VirtualStack.CanonStepRel useOpt
+        (virtualSingles useOpt cfg) label singleState virtualState ∧
+      PostVirtualCleanup.CheckedPostStepRelMode useOpt
+        (VirtualStack.canonProgramMode useOpt (virtualSingles useOpt cfg)) label virtualState finalState
 
 /-- One-step outcome relation for the complete source-to-virtual pipeline. -/
-def VirtualCombinedOutcomeRelEff {source : Structured.Program}
+def VirtualCombinedOutcomeRelEff (useOpt : Bool) {source : Structured.Program}
     {cfg : Program}
     (calls : List Structured.TypedCfgCompiler.DispatchSite) :
     Except EVMException Outcome → Except EVMException Outcome → Prop :=
@@ -273,7 +275,7 @@ def VirtualCombinedOutcomeRelEff {source : Structured.Program}
     (∃ (next : Label) (sourceState finalState : EVMState),
       sourceOutcome = .ok (.jump next sourceState) ∧
         finalOutcome = .ok (.jump next finalState) ∧
-        VirtualCombinedStepRelEff
+        VirtualCombinedStepRelEff useOpt
           (source := source) (cfg := cfg)
           calls next sourceState finalState)
     ∨ (InteractionCongruence.Block.RuntimeOutcomeRel
@@ -292,7 +294,7 @@ theorem virtualCombinedStepRelEff_entry_of_generated
     (hStateRel :
       Structured.TypedCfgPreservation.StateRel
         sourceState [] cfgState) :
-    VirtualCombinedStepRelEff
+    VirtualCombinedStepRelEff useOpt
       (source := source) (cfg := cfg) context.calls
       cfg.entry cfgState cfgState := by
   refine
@@ -303,10 +305,10 @@ theorem virtualCombinedStepRelEff_entry_of_generated
       ?_,
       ?_⟩
   · simpa [virtualSingles, virtualStripped, virtualBase, preChainProgram] using
-      VirtualStack.canonStepRel_entry (virtualSingles cfg) cfgState
+      VirtualStack.canonStepRel_entry useOpt (virtualSingles useOpt cfg) cfgState
   · simpa [virtualSingles, virtualStripped, virtualBase, preChainProgram] using
-      PostVirtualCleanup.checkedPostStepRel_entry
-        (VirtualStack.canonProgram (virtualSingles cfg)) cfgState
+      PostVirtualCleanup.checkedPostStepRelMode_entry useOpt
+        (VirtualStack.canonProgramMode useOpt (virtualSingles useOpt cfg)) cfgState
 
 theorem stackRealizes_virtualStripped_of_chainCombined
     {source : Structured.Program}
@@ -325,21 +327,21 @@ theorem stackRealizes_virtualStripped_of_chainCombined
     (hStrip : SameRuntimeData constState stripState)
     {block : Block}
     (hFind :
-      (virtualStripped cfg).findBlock? label = some block)
+      (virtualStripped useOpt cfg).findBlock? label = some block)
     (hEvent :
       VirtualStack.hasRuntimeEvent block = true) :
     StackRealizes block.input stripState := by
-  rw [virtualStripped, MetadataStrip.findBlock?_stripMetadataProgram] at hFind
+  rw [virtualStripped, MetadataStrip.findBlock?_stripMetadataProgramMode useOpt] at hFind
   cases hFindR : (virtualBase cfg).findBlock? label with
   | none => simp [hFindR] at hFind
   | some blockR =>
       simp only [hFindR, Option.map_some, Option.some.injEq] at hFind
       subst hFind
-      have hEvR := MetadataStrip.hasRuntimeEvent_of_stripBlock hEvent
+      have hEvR := MetadataStrip.hasRuntimeEvent_of_stripBlockMode hEvent
       have hRealR := stackRealizes_virtualEligible_of_chainCombined
         context hSourceWF hTyped hCombined hConst hFindR hEvR
       unfold StackRealizes at hRealR ⊢
-      rw [MetadataStrip.stripBlock_input, ← SameRuntimeData.stack_eq hStrip]
+      rw [MetadataStrip.stripBlockMode_input useOpt, ← SameRuntimeData.stack_eq hStrip]
       exact hRealR
 
 theorem stackRealizes_virtualSingles_of_chainCombined
@@ -359,21 +361,21 @@ theorem stackRealizes_virtualSingles_of_chainCombined
     (hSingle : SameRuntimeData constState singleState)
     {block : Block}
     (hFind :
-      (virtualSingles cfg).findBlock? label = some block)
+      (virtualSingles useOpt cfg).findBlock? label = some block)
     (hEvent :
       VirtualStack.hasRuntimeEvent block = true) :
     StackRealizes block.input singleState := by
-  rw [virtualSingles, PostVirtualCleanup.findBlock?_canonSinglesProgram] at hFind
-  cases hFindU : (virtualStripped cfg).findBlock? label with
+  rw [virtualSingles, PostVirtualCleanup.findBlock?_canonSinglesProgramMode useOpt] at hFind
+  cases hFindU : (virtualStripped useOpt cfg).findBlock? label with
   | none => simp [hFindU] at hFind
   | some blockU =>
       simp only [hFindU, Option.map_some, Option.some.injEq] at hFind
       subst hFind
-      have hEvU := PostVirtualCleanup.hasRuntimeEvent_of_canonSingleBlock hEvent
+      have hEvU := PostVirtualCleanup.hasRuntimeEvent_of_canonSingleBlockMode hEvent
       have hRealU := stackRealizes_virtualStripped_of_chainCombined
         context hSourceWF hTyped hCombined hConst hSingle hFindU hEvU
       unfold StackRealizes at hRealU ⊢
-      rw [PostVirtualCleanup.canonSingleBlock_input]
+      rw [PostVirtualCleanup.canonSingleBlockMode_input useOpt]
       exact hRealU
 
 /-- Exact one-step composition of the chain/reorder pipeline and the certified
@@ -388,19 +390,19 @@ theorem openStep_virtualCombinedEff_congr_of_source
     (hSourceWF : source.WF)
     (hTyped : cfg.WellTyped)
     (hIndependent : cfg.ProgramCounterIndependent)
-    (hVirtualTyped : (virtualProgram cfg).WellTyped)
+    (hVirtualTyped : (virtualProgram useOpt cfg).WellTyped)
     {label : Label} {sourceState finalState : EVMState}
     (hStep :
-      VirtualCombinedStepRelEff
+      VirtualCombinedStepRelEff useOpt
         (source := source) (cfg := cfg)
         context.calls label sourceState finalState) :
     Simulation.Interaction.Rel
-      (VirtualCombinedOutcomeRelEff
+      (VirtualCombinedOutcomeRelEff useOpt
         (source := source) (cfg := cfg) context.calls)
       (InteractionSemantics.Program.openStep
         cfg label sourceState)
       (InteractionSemantics.Program.openStep
-        (virtualProgram cfg) label finalState) := by
+        (virtualProgram useOpt cfg) label finalState) := by
   obtain
     ⟨chainState, constState, singleState, virtualState,
       hChainStep, hConstState, hSingleState,
@@ -409,8 +411,8 @@ theorem openStep_virtualCombinedEff_congr_of_source
   let C := ShuffleCanon.chainCanonProgram Q
   let T := ConstTrueBranch.constTrueProgram C
   let R := BlockReorder.reorderProgram T
-  let U := MetadataStrip.stripMetadataProgram R
-  let S := PostVirtualCleanup.canonSinglesProgram U
+  let U := MetadataStrip.stripMetadataProgramMode useOpt R
+  let S := PostVirtualCleanup.canonSinglesProgramMode useOpt U
   have hTypedQ : Q.WellTyped :=
     seamCancelProgramEff_wellTyped
       (peepholeProgram_wellTyped
@@ -422,9 +424,9 @@ theorem openStep_virtualCombinedEff_congr_of_source
   have hTypedR : R.WellTyped :=
     BlockReorder.wellTyped_reorderProgram T hTypedT
   have hTypedU : U.WellTyped :=
-    MetadataStrip.stripMetadataProgram_wellTyped hTypedR
+    MetadataStrip.stripMetadataProgramMode_wellTyped hTypedR
   have hTypedS : S.WellTyped :=
-    PostVirtualCleanup.canonSinglesProgram_wellTyped hTypedU
+    PostVirtualCleanup.canonSinglesProgramMode_wellTyped hTypedU
   have hIndependentQ : Q.ProgramCounterIndependent :=
     seamCancelProgramEff_programCounterIndependent
       (combined_programCounterIndependent hIndependent)
@@ -438,10 +440,10 @@ theorem openStep_virtualCombinedEff_congr_of_source
     BlockReorder.programCounterIndependent_reorderProgram
       T hIndependentT
   have hIndependentU : U.ProgramCounterIndependent :=
-    MetadataStrip.stripMetadataProgram_programCounterIndependent
+    MetadataStrip.stripMetadataProgramMode_programCounterIndependent
       hIndependentR
   have hIndependentS : S.ProgramCounterIndependent :=
-    PostVirtualCleanup.canonSinglesProgram_programCounterIndependent
+    PostVirtualCleanup.canonSinglesProgramMode_programCounterIndependent
       hIndependentU
   have hChain :=
     openStep_chainCombinedEff_congr_of_source
@@ -450,12 +452,12 @@ theorem openStep_virtualCombinedEff_congr_of_source
     ConstTrueBranch.openStep_constTrueProgram_congr
       hTypedC hIndependentC hConstState (label := label)
   have hStripRaw :=
-    MetadataStrip.openStep_stripMetadataProgram_congr
-      (program := R) (label := label) hTypedR hIndependentR hSingleState
+    MetadataStrip.openStep_stripMetadataProgramMode_congr
+      (useOpt := useOpt) (program := R) (label := label) hTypedR hIndependentR hSingleState
   rw [BlockReorder.openStep_reorderProgram T hTypedT.1] at hStripRaw
   have hSinglesRaw :=
-    PostVirtualCleanup.openStep_canonSinglesProgram_congr
-      (program := U) (label := label) hTypedU hIndependentU
+    PostVirtualCleanup.openStep_canonSinglesProgramMode_congr
+      (useOpt := useOpt) (program := U) (label := label) hTypedU hIndependentU
       (SameRuntimeData.refl singleState)
       (fun blockU hFindU hEvU =>
         stackRealizes_virtualStripped_of_chainCombined
@@ -474,7 +476,7 @@ theorem openStep_virtualCombinedEff_congr_of_source
   have hRealizesFirst :
       ∀ block choice,
         S.findBlock? label = some block →
-          (VirtualStack.editTable S).lookup block.label =
+          (VirtualStack.editTableMode useOpt S).lookup block.label =
               some (.left choice) →
             StackRealizes block.input singleState := by
     intro block choice hFind hLookup
@@ -495,13 +497,13 @@ theorem openStep_virtualCombinedEff_congr_of_source
         hEvent
   have hRealizesSecond :
       ∀ (hMiddleTyped :
-          (VirtualStack.canonProgramOnce S).WellTyped)
+          (VirtualStack.canonProgramOnceMode useOpt S).WellTyped)
           middle block choice,
-        VirtualStack.PairStepRel S label singleState middle →
-          (VirtualStack.canonProgramOnce S).findBlock? label =
+        VirtualStack.PairStepRel useOpt S label singleState middle →
+          (VirtualStack.canonProgramOnceMode useOpt S).findBlock? label =
               some block →
-            (VirtualStack.editTable
-                (VirtualStack.canonProgramOnce S)).lookup
+            (VirtualStack.editTableMode useOpt
+                (VirtualStack.canonProgramOnceMode useOpt S)).lookup
                   block.label =
                 some (.left choice) →
               StackRealizes block.input middle := by
@@ -515,7 +517,7 @@ theorem openStep_virtualCombinedEff_congr_of_source
         unfold Program.findBlock? at hOriginalFind
         exact List.mem_of_find?_eq_some hOriginalFind
       have hBlockMem :
-          block ∈ (VirtualStack.canonProgramOnce S).blocks := by
+          block ∈ (VirtualStack.canonProgramOnceMode useOpt S).blocks := by
         unfold Program.findBlock? at hFind
         exact List.mem_of_find?_eq_some hFind
       obtain ⟨hBlockEq, hSecondValid, _hSecondRight⟩ :=
@@ -528,12 +530,12 @@ theorem openStep_virtualCombinedEff_congr_of_source
           hSecondValid.leftEligible
       have hAppliedEq :
           VirtualStack.applyEdit
-              (VirtualStack.editTable S) original = block := by
-        rw [VirtualStack.findBlock?_canonProgram,
+              (VirtualStack.editTableMode useOpt S) original = block := by
+        rw [VirtualStack.findBlock?_canonProgram useOpt,
           hOriginalFind] at hFind
         simpa using hFind
       cases hFirstLookup :
-          (VirtualStack.editTable S).lookup original.label with
+          (VirtualStack.editTableMode useOpt S).lookup original.label with
       | none =>
           have hOriginalEq : original = block := by
             simpa [VirtualStack.applyEdit, hFirstLookup] using
@@ -569,25 +571,25 @@ theorem openStep_virtualCombinedEff_congr_of_source
     · exact hFirstStep
     · exact hFind
   have hVirtualTypedUnf :
-      (PostVirtualCleanup.checkedPostCleanProgram (VirtualStack.canonProgram S)).WellTyped := by
-    rw [virtualProgram, PostVirtualCleanup.fullVirtualTransform_eq] at hVirtualTyped
+      (PostVirtualCleanup.checkedPostCleanProgramMode useOpt (VirtualStack.canonProgramMode useOpt S)).WellTyped := by
+    rw [virtualProgram, PostVirtualCleanup.fullVirtualTransformMode_eq useOpt] at hVirtualTyped
     simpa [virtualBase, S, U, R, T, C, Q] using hVirtualTyped
-  have hTypedM : (VirtualStack.canonProgram S).WellTyped :=
-    (PostVirtualCleanup.checkedPostCleanProgram_wellTyped_parts hVirtualTypedUnf).1
+  have hTypedM : (VirtualStack.canonProgramMode useOpt S).WellTyped :=
+    PostVirtualCleanup.checkedPostCleanProgramMode_wellTyped_first hVirtualTypedUnf
   have hVirtual :=
     VirtualStack.openStep_canonProgram_congr
-      (program := S) hTypedS.1 hTypedS hTypedM
+      (useOpt := useOpt) (program := S) hTypedS.1 hTypedS hTypedM
       hIndependentS hRealizesFirst hRealizesSecond
       (by simpa [virtualSingles, virtualStripped, virtualBase, S, U, R, T, C, Q] using hVirtualStep)
   have hPost :
       Simulation.Interaction.Rel
-        (PostVirtualCleanup.CheckedPostOutcomeRel (VirtualStack.canonProgram S))
-        (InteractionSemantics.Program.openStep (VirtualStack.canonProgram S) label virtualState)
-        (InteractionSemantics.Program.openStep (virtualProgram cfg) label finalState) := by
-    rw [virtualProgram, PostVirtualCleanup.fullVirtualTransform_eq]
+        (PostVirtualCleanup.CheckedPostOutcomeRelMode useOpt (VirtualStack.canonProgramMode useOpt S))
+        (InteractionSemantics.Program.openStep (VirtualStack.canonProgramMode useOpt S) label virtualState)
+        (InteractionSemantics.Program.openStep (virtualProgram useOpt cfg) label finalState) := by
+    rw [virtualProgram, PostVirtualCleanup.fullVirtualTransformMode_eq useOpt]
     simpa [virtualSingles, virtualStripped, virtualBase, S, U, R, T, C, Q] using
-      (PostVirtualCleanup.openStep_checkedPostCleanProgram_congr
-        (program := VirtualStack.canonProgram S) (label := label)
+      (PostVirtualCleanup.openStep_checkedPostCleanProgramMode_congr
+        (useOpt := useOpt) (program := VirtualStack.canonProgramMode useOpt S) (label := label)
         hVirtualTypedUnf
         (by simpa [virtualSingles, virtualStripped, virtualBase, S, U, R, T, C, Q] using hPostState))
   refine Simulation.Interaction.Rel.mono
@@ -698,19 +700,19 @@ theorem openRunN_virtualCombinedEff_congr_of_source
     (hSourceWF : source.WF)
     (hTyped : cfg.WellTyped)
     (hIndependent : cfg.ProgramCounterIndependent)
-    (hVirtualTyped : (virtualProgram cfg).WellTyped) :
+    (hVirtualTyped : (virtualProgram useOpt cfg).WellTyped) :
     ∀ (fuel : Nat) (label : Label)
         (sourceState finalState : EVMState),
-      VirtualCombinedStepRelEff
+      VirtualCombinedStepRelEff useOpt
           (source := source) (cfg := cfg)
           context.calls label sourceState finalState →
       Simulation.Interaction.Rel
-        (VirtualCombinedOutcomeRelEff
+        (VirtualCombinedOutcomeRelEff useOpt
           (source := source) (cfg := cfg) context.calls)
         (InteractionSemantics.Program.openRunN
           cfg fuel label sourceState)
         (InteractionSemantics.Program.openRunN
-          (virtualProgram cfg) fuel label finalState)
+          (virtualProgram useOpt cfg) fuel label finalState)
   | 0, label, sourceState, finalState, hStep => by
       simp only [InteractionSemantics.Program.openRunN_zero]
       exact .done
@@ -772,11 +774,11 @@ theorem openRunNPrefix_virtualCombinedEff_congr_of_source
     (hSourceWF : source.WF)
     (hTyped : cfg.WellTyped)
     (hIndependent : cfg.ProgramCounterIndependent)
-    (hVirtualTyped : (virtualProgram cfg).WellTyped)
+    (hVirtualTyped : (virtualProgram useOpt cfg).WellTyped)
     (fuel : Nat) (label : Label)
     (sourceState finalState : EVMState)
     (hStep :
-      VirtualCombinedStepRelEff
+      VirtualCombinedStepRelEff useOpt
         (source := source) (cfg := cfg)
         context.calls label sourceState finalState) :
     Simulation.Interaction.Rel
@@ -784,7 +786,7 @@ theorem openRunNPrefix_virtualCombinedEff_congr_of_source
       (InteractionSemantics.Program.openRunNPrefix
         cfg fuel label sourceState)
       (InteractionSemantics.Program.openRunNPrefix
-        (virtualProgram cfg) fuel label finalState) := by
+        (virtualProgram useOpt cfg) fuel label finalState) := by
   unfold InteractionSemantics.Program.openRunNPrefix
   have hRun :=
     openRunN_virtualCombinedEff_congr_of_source
@@ -820,7 +822,7 @@ theorem runtimeOutcomeRel_of_virtualCombinedOutcomeRelEff_of_not_jump
     {calls : List Structured.TypedCfgCompiler.DispatchSite}
     {sourceOutcome finalOutcome : Except EVMException Outcome}
     (hOutcome :
-      VirtualCombinedOutcomeRelEff
+      VirtualCombinedOutcomeRelEff useOpt
         (source := source) (cfg := cfg)
         calls sourceOutcome finalOutcome)
     (hNotJump :
@@ -839,7 +841,7 @@ theorem assemblySafeHalted_of_virtualCombinedOutcomeRelEff
     {calls : List Structured.TypedCfgCompiler.DispatchSite}
     {sourceOutcome finalOutcome : Except EVMException Outcome}
     (hOutcome :
-      VirtualCombinedOutcomeRelEff
+      VirtualCombinedOutcomeRelEff useOpt
         (source := source) (cfg := cfg)
         calls sourceOutcome finalOutcome)
     (hSafe :
@@ -858,7 +860,7 @@ theorem runSimulates_of_virtualCombinedOutcomeRelEff_halted
       Except EVMException Outcome}
     {assemblyOutcome : Assembly.Source.ExecutionOutcome}
     (hOutcome :
-      VirtualCombinedOutcomeRelEff
+      VirtualCombinedOutcomeRelEff useOpt
         (source := source) (cfg := cfg)
         calls sourceOutcome finalOutcome)
     (hSimulates :
@@ -878,7 +880,7 @@ theorem assemblySafeFinished_of_virtualCombinedOutcomeRelEff
     {calls : List Structured.TypedCfgCompiler.DispatchSite}
     {sourceOutcome finalOutcome : Except EVMException Outcome}
     (hOutcome :
-      VirtualCombinedOutcomeRelEff
+      VirtualCombinedOutcomeRelEff useOpt
         (source := source) (cfg := cfg)
         calls sourceOutcome finalOutcome)
     (hSafe :
@@ -897,7 +899,7 @@ theorem runSimulates_of_virtualCombinedOutcomeRelEff_finished
       Except EVMException Outcome}
     {assemblyOutcome : Assembly.Source.ExecutionOutcome}
     (hOutcome :
-      VirtualCombinedOutcomeRelEff
+      VirtualCombinedOutcomeRelEff useOpt
         (source := source) (cfg := cfg)
         calls sourceOutcome finalOutcome)
     (hSimulates :

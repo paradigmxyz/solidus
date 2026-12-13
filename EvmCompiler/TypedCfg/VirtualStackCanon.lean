@@ -413,8 +413,7 @@ def runtimeBodyCost (body : List Instr) : Nat :=
 def estInstrBytes : Instr → Nat
   | .bindLocals _ _ | .bindScratch _ _ _ | .relabel _ => 0
   | .unwind target => target.length
-  | .push v =>
-      if v = EvmYul.UInt256.ofNat 0 then 1 else 2
+  | .push _ => 2
   | _ => 1
 
 def estBodyBytes (body : List Instr) : Nat :=
@@ -691,6 +690,15 @@ def cleanupShuffleTail : List Instr → List Instr
             .swap 0 :: .prim op :: rest'
       | instr', tail => instr' :: tail
 
+def cleanupObservedCommBodyPR29 : List Instr → List Instr
+  | .swap 0 :: .prim op :: rest =>
+      if traceCommutative? op then
+        .prim op :: cleanupObservedCommBodyPR29 rest
+      else
+        .swap 0 :: cleanupObservedCommBodyPR29 (.prim op :: rest)
+  | instr :: rest => instr :: cleanupObservedCommBodyPR29 rest
+  | [] => []
+
 def cleanupObservedCommBody (body : List Instr) : List Instr :=
   cleanupShuffleTail (ShuffleCanon.canonBody (cleanupShuffleTail body))
 
@@ -698,8 +706,10 @@ def cleanupObservedCommBody (body : List Instr) : List Instr :=
 Fail closed on typing: a changed body is retained only when it computes the
 block's exact original output shape from the exact original input shape.
 -/
-def cleanupObservedCommBlock? (block : Block) : Option Block := do
-  let body := cleanupObservedCommBody block.body
+def cleanupObservedCommBlockMode? (useOpt : Bool) (block : Block) : Option Block := do
+  let body :=
+    if useOpt then cleanupObservedCommBody block.body
+    else cleanupObservedCommBodyPR29 block.body
   if body = block.body then
     some block
   else if Block.bodyType? body block.input = some block.output then
@@ -707,13 +717,19 @@ def cleanupObservedCommBlock? (block : Block) : Option Block := do
   else
     none
 
-def cleanupObservedCommBlocks? :
+def cleanupObservedCommBlocksMode? (useOpt : Bool) :
     List Block → Option (List Block)
   | [] => some []
   | block :: rest => do
-      let block ← cleanupObservedCommBlock? block
-      let rest ← cleanupObservedCommBlocks? rest
+      let block ← cleanupObservedCommBlockMode? useOpt block
+      let rest ← cleanupObservedCommBlocksMode? useOpt rest
       some (block :: rest)
+
+def cleanupObservedCommBlock? (block : Block) : Option Block :=
+  cleanupObservedCommBlockMode? true block
+
+def cleanupObservedCommBlocks? (blocks : List Block) : Option (List Block) :=
+  cleanupObservedCommBlocksMode? true blocks
 
 namespace EagerBoundary
 
@@ -762,23 +778,46 @@ def pickBestCandidate : Option (List Block) → Option (List Block) → Option (
   | none, other => other
   | other, none => other
 
+def candidateMode? (useOpt : Bool) (source : List Block) : Option (List Block) :=
+  if useOpt then
+    let modern := do
+      let candidate ← candidateCore? source
+      let candidate ← cleanupObservedCommBlocks? candidate
+      let _ ← certify? source candidate
+      some candidate
+    let eager :=
+      if source.length > 1 then
+        do
+          let candidate ← EagerBoundary.candidateCore? source
+          let candidate ← cleanupObservedCommBlocks? candidate
+          let _ ← certify? source candidate
+          some candidate
+      else
+        none
+    let legacy := do
+      let candidate ← Legacy.candidateCore? source
+      let candidate ← cleanupObservedCommBlocks? candidate
+      let _ ← certify? source candidate
+      some candidate
+    pickBestCandidate (pickBestCandidate modern eager) legacy
+  else
+    let modern := do
+      let candidate ← candidateCore? source
+      let _ ← certify? source candidate
+      some candidate
+    let legacy := do
+      let candidate ← Legacy.candidateCore? source
+      let _ ← certify? source candidate
+      some candidate
+    match modern, legacy with
+    | some a, some b =>
+        if runtimeBodyCost (b.flatMap Block.body) < runtimeBodyCost (a.flatMap Block.body)
+          then some b else some a
+    | none, other => other
+    | other, none => other
+
 def candidate? (source : List Block) : Option (List Block) :=
-  let modern := do
-    let candidate ← candidateCore? source
-    let candidate ← cleanupObservedCommBlocks? candidate
-    let _ ← certify? source candidate
-    some candidate
-  let eager := do
-    let candidate ← EagerBoundary.candidateCore? source
-    let candidate ← cleanupObservedCommBlocks? candidate
-    let _ ← certify? source candidate
-    some candidate
-  let legacy := do
-    let candidate ← Legacy.candidateCore? source
-    let candidate ← cleanupObservedCommBlocks? candidate
-    let _ ← certify? source candidate
-    some candidate
-  pickBestCandidate (pickBestCandidate modern eager) legacy
+  candidateMode? true source
 
 def blocksCost (blocks : List Block) : Nat :=
   runtimeBodyCost (blocks.flatMap Block.body)
@@ -871,7 +910,7 @@ def cleanupDropBoundaryOnce? (left right : Block) :
         none
   | _ => none
 
-def cleanupTransportBoundaryOnce? (left right : Block) :
+def cleanupTransportBoundaryOnceMode? (useOpt : Bool) (left right : Block) :
     Option (Block × Block) := do
   let (leftPrefix, leftRuntime, leftSuffix) ←
     splitLastRuntime? left.body
@@ -897,37 +936,40 @@ def cleanupTransportBoundaryOnce? (left right : Block) :
             none
       | _ => none
   | .swap 0 =>
-      let (_rightPrefix, rightRuntime, rightRest) ←
-        splitFirstRuntime? right.body
-      match rightRuntime with
-      | .swap 0 =>
-          typedBoundaryCandidate? left right leftPrefix rightRest
-      | .prim op =>
-          if traceCommutative? op then
-            typedBoundaryCandidate? left right leftPrefix right.body
-          else
-            none
-      | _ => none
+      if !useOpt then
+        none
+      else do
+        let (_rightPrefix, rightRuntime, rightRest) ←
+          splitFirstRuntime? right.body
+        match rightRuntime with
+        | .swap 0 =>
+            typedBoundaryCandidate? left right leftPrefix rightRest
+        | .prim op =>
+            if traceCommutative? op then
+              typedBoundaryCandidate? left right leftPrefix right.body
+            else
+              none
+        | _ => none
   | _ => none
 
-def cleanupBoundaryOnce? (left right : Block) : Option (Block × Block) :=
+def cleanupBoundaryOnceMode? (useOpt : Bool) (left right : Block) : Option (Block × Block) :=
   match cleanupDropBoundaryOnce? left right with
   | some cleaned => some cleaned
-  | none => cleanupTransportBoundaryOnce? left right
+  | none => cleanupTransportBoundaryOnceMode? useOpt left right
 
-def cleanupBoundary : Nat → Block → Block → Block × Block
+def cleanupBoundaryMode (useOpt : Bool) : Nat → Block → Block → Block × Block
   | 0, left, right => (left, right)
   | fuel + 1, left, right =>
-      match cleanupBoundaryOnce? left right with
+      match cleanupBoundaryOnceMode? useOpt left right with
       | none => (left, right)
       | some (cleanLeft, cleanRight) =>
-          cleanupBoundary fuel cleanLeft cleanRight
+          cleanupBoundaryMode useOpt fuel cleanLeft cleanRight
 
-def cleanupPairCandidate? (source : List Block) : Option (List Block) :=
+def cleanupPairCandidateMode? (useOpt : Bool) (source : List Block) : Option (List Block) :=
   match source with
   | [left, right] =>
       let (cleanLeft, cleanRight) :=
-        cleanupBoundary left.body.length left right
+        cleanupBoundaryMode useOpt left.body.length left right
       let candidate := [cleanLeft, cleanRight]
       if blocksCost candidate < blocksCost source then
         some candidate
@@ -941,21 +983,21 @@ def hasRuntimeEvent (block : Block) : Bool :=
     | .dup _ | .push _ | .returnToken _ | .prim _ | .pop => true
     | _ => false
 
-def cleanupCandidate? (source : List Block) : Option (List Block) := do
-  let candidate ← cleanupPairCandidate? source
+def cleanupCandidateMode? (useOpt : Bool) (source : List Block) : Option (List Block) := do
+  let candidate ← cleanupPairCandidateMode? useOpt source
   let _ ← certify? source candidate
   some candidate
 
-def pairCandidateCore? (source : List Block) : Option (List Block) :=
+def pairCandidateCoreMode? (useOpt : Bool) (source : List Block) : Option (List Block) :=
   let scheduled :=
     match source.head? with
     | some left =>
         if hasRuntimeEvent left then
-          candidate? source
+          candidateMode? useOpt source
         else
           none
     | none => none
-  match cleanupCandidate? source, scheduled with
+  match cleanupCandidateMode? useOpt source, scheduled with
   | some cleaned, some scheduled =>
       -- Preserve the established scheduler on exact cost ties.
       if blocksCost scheduled ≤ blocksCost cleaned then
@@ -966,9 +1008,12 @@ def pairCandidateCore? (source : List Block) : Option (List Block) :=
   | none, some scheduled => some scheduled
   | none, none => none
 
-def pairCandidate? (source : List Block) : Option (List Block) := do
-  let candidate ← pairCandidateCore? source
-  cleanupObservedCommBlocks? candidate
+def pairCandidateMode? (useOpt : Bool) (source : List Block) : Option (List Block) := do
+  let candidate ← pairCandidateCoreMode? useOpt source
+  cleanupObservedCommBlocksMode? useOpt candidate
+
+def pairCandidate? (source : List Block) : Option (List Block) :=
+  pairCandidateMode? true source
 
 def pairEligible (left right : Block) : Bool :=
   hasRuntimeEvent left
@@ -992,11 +1037,11 @@ structure PairChoice where
   savings : Nat
   deriving Repr
 
-def pairChoice? (program : Program) (left right : Block) :
+def pairChoiceMode? (useOpt : Bool) (program : Program) (left right : Block) :
     Option PairChoice := do
   if pairEligible left right then pure () else none
   if chainStep program left right then pure () else none
-  let candidate ← pairCandidate? [left, right]
+  let candidate ← pairCandidateMode? useOpt [left, right]
   let certificate ← certify? [left, right] candidate
   match candidate with
   | [targetLeft, targetRight] =>
@@ -1020,6 +1065,10 @@ def pairChoice? (program : Program) (left right : Block) :
         none
   | _ => none
 
+def pairChoice? (program : Program) (left right : Block) :
+    Option PairChoice :=
+  pairChoiceMode? true program left right
+
 inductive Edit where
   | left (choice : PairChoice)
   | right (choice : PairChoice)
@@ -1029,22 +1078,28 @@ def PairChoice.edits (choice : PairChoice) : List (Label × Edit) :=
   [ (choice.sourceLeft.label, .left choice)
   , (choice.sourceRight.label, .right choice) ]
 
-def scanEdits (program : Program) : Nat → List Block →
+def scanEditsMode (useOpt : Bool) (program : Program) : Nat → List Block →
     List (Label × Edit)
   | 0, _ | _, [] | _, [_] => []
   | fuel + 1, left :: right :: rest =>
-      match pairChoice? program left right with
+      match pairChoiceMode? useOpt program left right with
       | some choice =>
           choice.edits ++
-            scanEdits program fuel rest
+            scanEditsMode useOpt program fuel rest
       | none =>
-          scanEdits program fuel (right :: rest)
+          scanEditsMode useOpt program fuel (right :: rest)
 
-def editTable (program : Program) : List (Label × Edit) :=
+def scanEdits (program : Program) : Nat → List Block → List (Label × Edit) :=
+  scanEditsMode true program
+
+def editTableMode (useOpt : Bool) (program : Program) : List (Label × Edit) :=
   match program.blocksInLoweringOrder? with
   | none => []
   | some ordered =>
-      scanEdits program program.blocks.length ordered
+      scanEditsMode useOpt program program.blocks.length ordered
+
+def editTable (program : Program) : List (Label × Edit) :=
+  editTableMode true program
 
 def applyEdit (edits : List (Label × Edit)) (block : Block) : Block :=
   match edits.lookup block.label with
@@ -1060,9 +1115,12 @@ def applyEdit (edits : List (Label × Edit)) (block : Block) : Block :=
         body := choice.targetRight.body
         output := choice.targetRight.output }
 
-def canonProgramOnce (program : Program) : Program :=
-  let edits := editTable program
+def canonProgramOnceMode (useOpt : Bool) (program : Program) : Program :=
+  let edits := editTableMode useOpt program
   { program with blocks := program.blocks.map (applyEdit edits) }
+
+def canonProgramOnce (program : Program) : Program :=
+  canonProgramOnceMode true program
 
 @[simp] theorem applyEdit_label (edits : List (Label × Edit))
     (block : Block) :
@@ -1076,6 +1134,13 @@ def canonProgramOnce (program : Program) : Program :=
   unfold applyEdit
   split <;> rfl
 
+@[simp] theorem canonProgramOnceMode_entry (useOpt : Bool) (program : Program) :
+    (canonProgramOnceMode useOpt program).entry = program.entry := rfl
+
+@[simp] theorem canonProgramOnceMode_blocks (useOpt : Bool) (program : Program) :
+    (canonProgramOnceMode useOpt program).blocks =
+      program.blocks.map (applyEdit (editTableMode useOpt program)) := rfl
+
 @[simp] theorem canonProgramOnce_entry (program : Program) :
     (canonProgramOnce program).entry = program.entry := rfl
 
@@ -1083,64 +1148,87 @@ def canonProgramOnce (program : Program) : Program :=
     (canonProgramOnce program).blocks =
       program.blocks.map (applyEdit (editTable program)) := rfl
 
+theorem canonProgramOnceMode_block_labels (useOpt : Bool) (program : Program) :
+    (canonProgramOnceMode useOpt program).blocks.map Block.label =
+      program.blocks.map Block.label := by
+  simp
+
 theorem canonProgramOnce_block_labels (program : Program) :
     (canonProgramOnce program).blocks.map Block.label =
       program.blocks.map Block.label := by
   simp
 
-/-!
-The first scheduling sweep deliberately chooses disjoint adjacent pairs.  A
-successful edit can therefore expose a transport identity only at the seam to
-the next pair.  A second certified sweep sees those final-program seams.  Its
-candidate chooser gives an exact boundary cleanup priority over another
-virtual scheduling candidate, and every accepted edit is independently
-retyped, trace-certified, and required to be strictly cheaper.
--/
 def secondSweepEligible (program : Program) : Bool :=
   program.wellTyped? && program.programCounterIndependent?
 
-def canonProgram (program : Program) : Program :=
-  let scheduled := canonProgramOnce program
+def canonProgramMode (useOpt : Bool) (program : Program) : Program :=
+  let scheduled := canonProgramOnceMode useOpt program
   { program with
     blocks :=
       if secondSweepEligible scheduled then
-        (canonProgramOnce scheduled).blocks
+        (canonProgramOnceMode useOpt scheduled).blocks
       else
         scheduled.blocks }
 
+def canonProgram (program : Program) : Program :=
+  canonProgramMode true program
+
+@[simp] theorem canonProgramMode_entry (useOpt : Bool) (program : Program) :
+    (canonProgramMode useOpt program).entry = program.entry := rfl
+
 @[simp] theorem canonProgram_entry (program : Program) :
     (canonProgram program).entry = program.entry := rfl
+
+theorem canonProgramMode_eq_double
+    {useOpt : Bool} {program : Program}
+    (hEligible :
+      secondSweepEligible (canonProgramOnceMode useOpt program) = true) :
+    canonProgramMode useOpt program =
+      canonProgramOnceMode useOpt (canonProgramOnceMode useOpt program) := by
+  simp only [canonProgramMode, hEligible, if_true]
+  rfl
+
+theorem canonProgramMode_eq_once
+    {useOpt : Bool} {program : Program}
+    (hEligible :
+      secondSweepEligible (canonProgramOnceMode useOpt program) = false) :
+    canonProgramMode useOpt program = canonProgramOnceMode useOpt program := by
+  simp only [canonProgramMode, hEligible, if_false]
+  rfl
 
 theorem canonProgram_eq_double
     {program : Program}
     (hEligible :
       secondSweepEligible (canonProgramOnce program) = true) :
     canonProgram program =
-      canonProgramOnce (canonProgramOnce program) := by
-  simp only [canonProgram, hEligible, if_true]
-  rfl
+      canonProgramOnce (canonProgramOnce program) :=
+  canonProgramMode_eq_double hEligible
 
 theorem canonProgram_eq_once
     {program : Program}
     (hEligible :
       secondSweepEligible (canonProgramOnce program) = false) :
-    canonProgram program = canonProgramOnce program := by
-  simp only [canonProgram, hEligible, if_false]
-  rfl
+    canonProgram program = canonProgramOnce program :=
+  canonProgramMode_eq_once hEligible
+
+theorem canonProgramMode_block_labels (useOpt : Bool) (program : Program) :
+    (canonProgramMode useOpt program).blocks.map Block.label =
+      program.blocks.map Block.label := by
+  by_cases hEligible :
+      secondSweepEligible (canonProgramOnceMode useOpt program) = true
+  · simp only [canonProgramMode, hEligible, if_true]
+    rw [canonProgramOnceMode_block_labels,
+      canonProgramOnceMode_block_labels]
+  · have hFalse :
+        secondSweepEligible (canonProgramOnceMode useOpt program) = false :=
+      Bool.eq_false_of_not_eq_true hEligible
+    simp only [canonProgramMode, hFalse, if_false]
+    exact canonProgramOnceMode_block_labels useOpt program
 
 theorem canonProgram_block_labels (program : Program) :
     (canonProgram program).blocks.map Block.label =
-      program.blocks.map Block.label := by
-  by_cases hEligible :
-      secondSweepEligible (canonProgramOnce program) = true
-  · simp only [canonProgram, hEligible, if_true]
-    rw [canonProgramOnce_block_labels,
-      canonProgramOnce_block_labels]
-  · have hFalse :
-        secondSweepEligible (canonProgramOnce program) = false :=
-      Bool.eq_false_of_not_eq_true hEligible
-    simp only [canonProgram, hFalse, if_false]
-    exact canonProgramOnce_block_labels program
+      program.blocks.map Block.label :=
+  canonProgramMode_block_labels true program
 
 end VirtualStack
 end TypedCfg

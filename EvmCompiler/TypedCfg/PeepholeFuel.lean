@@ -223,10 +223,11 @@ theorem lowerBodyFrom?_peephole_le :
               simpa [Instr.type?] using hHeadType.symm
             subst hMiddle
             split
-            · -- v = v': the second push becomes `dup 0`; both lower to a single
+            · -- v = v' ∧ v ≠ 0: the second push becomes `dup 0`; both lower to a single
               -- Assembly instruction with the same output shape, so the
               -- fragment-count bound routes through the doubled-push lowering.
-              rename_i hvv
+              rename_i hCond
+              rcases hCond with ⟨hvv, _⟩
               subst hvv
               refine LowerLe.cons hHeadType ?_
               refine LowerLe.trans (lowerBodyFrom?_dup0_push_le v rest' input) ?_

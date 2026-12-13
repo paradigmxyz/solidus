@@ -14,9 +14,7 @@ import EvmCompiler.TypedCfg.ReturnDispatchOpt
    - `commutePushesBody`: `.push a :: .push b :: .swap 0 → .push b :: .push a`
      (cascades with `push;pop` to collapse `.push a :: .push b :: .swap 0 :: .pop → .push b`)
    - `cancelPostBody`:
-     - `.push _ :: .pop → ε`
-     - `.push 0 :: .prim .eq → .prim .iszero`
-     - `.push v :: .push v' → .push v :: .dup 0` (for `v = v' ∧ v ≠ 0`)
+     - `.push _ :: .pop → ε` (value-invariant across immutable/library placeholders)
 -/
 
 namespace EvmCompiler
@@ -223,21 +221,6 @@ def cancelPostBody : List Instr → List Instr
   | instr :: rest =>
       match instr, cancelPostBody rest with
       | .push _, .pop :: rest' => rest'
-      | .push v, .prim .eq :: rest' =>
-          if v = EvmYul.UInt256.ofNat 0 then
-            .prim .iszero :: rest'
-          else
-            .push v :: .prim .eq :: rest'
-      | .push v, .push v' :: rest' =>
-          if v = v' ∧ v ≠ EvmYul.UInt256.ofNat 0 then
-            .push v :: .dup 0 :: rest'
-          else
-            .push v :: .push v' :: rest'
-      | .push v, .dup 0 :: rest' =>
-          if v = EvmYul.UInt256.ofNat 0 then
-            .push v :: .push v :: rest'
-          else
-            .push v :: .dup 0 :: rest'
       | instr', tail => instr' :: tail
 
 @[simp] theorem cancelPostBody_nil : cancelPostBody [] = [] := rfl
@@ -246,21 +229,6 @@ theorem cancelPostBody_cons (instr : Instr) (rest : List Instr) :
     cancelPostBody (instr :: rest) =
       match instr, cancelPostBody rest with
       | .push _, .pop :: rest' => rest'
-      | .push v, .prim .eq :: rest' =>
-          if v = EvmYul.UInt256.ofNat 0 then
-            .prim .iszero :: rest'
-          else
-            .push v :: .prim .eq :: rest'
-      | .push v, .push v' :: rest' =>
-          if v = v' ∧ v ≠ EvmYul.UInt256.ofNat 0 then
-            .push v :: .dup 0 :: rest'
-          else
-            .push v :: .push v' :: rest'
-      | .push v, .dup 0 :: rest' =>
-          if v = EvmYul.UInt256.ofNat 0 then
-            .push v :: .push v :: rest'
-          else
-            .push v :: .dup 0 :: rest'
       | instr', tail => instr' :: tail := rfl
 
 theorem cancelPostBody_pcIndependent {body : List Instr}
@@ -276,43 +244,7 @@ theorem cancelPostBody_pcIndependent {body : List Instr}
       · rename_i v rest' hEq
         rw [hEq] at hTail
         exact forall_pcIndependent_tail_of_cons hTail
-      · rename_i v rest' hEq
-        rw [hEq] at hTail
-        have hRest' := forall_pcIndependent_tail_of_cons hTail
-        split
-        · exact forall_pcIndependent_cons
-            (by simp [Instr.ProgramCounterIndependent, Instr.effects, Effects.ofPrim]) hRest'
-        · exact forall_pcIndependent_cons (by trivial) hTail
-      · rename_i v v' rest' hEq
-        rw [hEq] at hTail
-        have hRest' := forall_pcIndependent_tail_of_cons hTail
-        split
-        · exact forall_pcIndependent_cons (by trivial)
-            (forall_pcIndependent_cons (by trivial) hRest')
-        · exact forall_pcIndependent_cons (by trivial) hTail
-      · rename_i v rest' hEq
-        rw [hEq] at hTail
-        have hRest' := forall_pcIndependent_tail_of_cons hTail
-        split
-        · exact forall_pcIndependent_cons (by trivial)
-            (forall_pcIndependent_cons (by trivial) hRest')
-        · exact forall_pcIndependent_cons (by trivial) hTail
       · exact forall_pcIndependent_cons hHead hTail
-
-theorem type_eq_after_push_zero (input : Shape) :
-    Instr.type? (.prim .eq)
-        { input with slots := .literal (EvmYul.UInt256.ofNat 0) :: input.slots } =
-      Instr.type? (.prim .iszero) input := by
-  have hArEq : Assembly.PrimOp.stackArity? .eq = some (2, 1) := rfl
-  have hArIs : Assembly.PrimOp.stackArity? .iszero = some (1, 1) := rfl
-  simp only [Instr.type?, hArEq, hArIs, Shape.length,
-    List.length_cons, Shape.pushWords, Shape.pop, List.drop_succ_cons,
-    List.drop_zero]
-  by_cases h : 1 ≤ input.slots.length
-  · have h2 : 2 ≤ input.slots.length + 1 := by omega
-    simp [h, h2]
-  · have h2 : ¬(2 ≤ input.slots.length + 1) := by omega
-    simp [h, h2]
 
 theorem cancelPostBody_bodyType? :
     ∀ (body : List Instr) (input output : Shape),
@@ -334,151 +266,7 @@ theorem cancelPostBody_bodyType? :
             subst hMid
             rw [hEq] at ih
             simpa [Block.bodyType?, Instr.type?] using ih
-          · rename_i v rest' hEq
-            have hMid : middle = { input with slots := .literal v :: input.slots } := by
-              simpa [Instr.type?] using hHead.symm
-            subst hMid
-            rw [hEq] at ih
-            split
-            · rename_i hv0
-              subst hv0
-              have hEqIso := type_eq_after_push_zero input
-              simpa [Block.bodyType?, ← hEqIso] using ih
-            · simpa [Block.bodyType?, Instr.type?] using ih
-          · rename_i v v' rest' hEq
-            have hMid : middle = { input with slots := .literal v :: input.slots } := by
-              simpa [Instr.type?] using hHead.symm
-            subst hMid
-            rw [hEq] at ih
-            split
-            · rename_i hCond
-              rcases hCond with ⟨hvv, _⟩
-              subst hvv
-              simpa [Block.bodyType?, Instr.type?, Shape.get?] using ih
-            · simpa [Block.bodyType?, Instr.type?] using ih
-          · rename_i v rest' hEq
-            have hMid : middle = { input with slots := .literal v :: input.slots } := by
-              simpa [Instr.type?] using hHead.symm
-            subst hMid
-            rw [hEq] at ih
-            split
-            · simpa [Block.bodyType?, Instr.type?, Shape.get?] using ih
-            · simpa [Block.bodyType?, Instr.type?, Shape.get?] using ih
           · simpa [Block.bodyType?, hHead] using ih
-
-theorem uint256_eq_zero_eq_iszero (x : Word) :
-    EvmYul.UInt256.eq (EvmYul.UInt256.ofNat 0) x =
-      EvmYul.UInt256.isZero x := by
-  by_cases h : x = EvmYul.UInt256.ofNat 0
-  · subst h; rfl
-  · have h' : EvmYul.UInt256.ofNat 0 ≠ x := Ne.symm h
-    have hEq0 : EvmYul.UInt256.eq0 x = false := by
-      cases x with
-      | mk val =>
-          simp [EvmYul.UInt256.eq0, EvmYul.instBEqUInt256,
-            EvmYul.instBEqUInt256.beq, EvmYul.UInt256.ofNat, Id.run] at h ⊢
-          exact h
-    simp [EvmYul.UInt256.eq, EvmYul.UInt256.isZero, hEq0, h',
-      EvmYul.UInt256.fromBool]
-
-theorem openRunBody_iszero_vs_push0_eq
-    (rest' : List Instr) (input output : Shape) (state : EVMState)
-    (hBodyType :
-      Block.bodyType? (.prim .eq :: rest')
-        { input with slots := .literal (EvmYul.UInt256.ofNat 0) :: input.slots } =
-        some output)
-    (hPC : rest'.Forall Instr.ProgramCounterIndependent) :
-    Simulation.Interaction.Rel (Instr.RuntimeAtRel output)
-      (Block.openRunBody (.prim .iszero :: rest') input state)
-      (Block.openRunBody (.prim .eq :: rest')
-        { input with slots := .literal (EvmYul.UInt256.ofNat 0) :: input.slots }
-        (state.replaceStackAndIncrPC
-          (state.stack.push (EvmYul.UInt256.ofNat 0))
-          (Assembly.pushPcDelta (EvmYul.UInt256.ofNat 0)))) := by
-  cases hEqType :
-      Instr.type? (.prim .eq)
-        { input with slots := .literal (EvmYul.UInt256.ofNat 0) :: input.slots } with
-  | none => simp [Block.bodyType?, hEqType] at hBodyType
-  | some midShape =>
-      have hRestType : Block.bodyType? rest' midShape = some output := by
-        simpa [Block.bodyType?, hEqType] using hBodyType
-      have hIszeroType : Instr.type? (.prim .iszero) input = some midShape := by
-        rw [← type_eq_after_push_zero input]; exact hEqType
-      rcases state with ⟨shared, pc, stack, execLen⟩
-      cases stack with
-      | nil =>
-          let stEmpty : EVMState := ⟨shared, pc, [], execLen⟩
-          let pushedEmpty : EVMState :=
-            stEmpty.replaceStackAndIncrPC
-              (stEmpty.stack.push (EvmYul.UInt256.ofNat 0))
-              (Assembly.pushPcDelta (EvmYul.UInt256.ofNat 0))
-          have hL :
-              Instr.openRunAt (.prim .iszero) input stEmpty =
-                .done (.error .StackUnderflow) := by
-            unfold Instr.openRunAt Control.Instr.runAt
-            rw [hIszeroType]
-            rfl
-          have hR :
-              Instr.openRunAt (.prim .eq)
-                { input with slots := .literal (EvmYul.UInt256.ofNat 0) :: input.slots }
-                pushedEmpty =
-                .done (.error .StackUnderflow) := by
-            unfold Instr.openRunAt Control.Instr.runAt
-            rw [hEqType]
-            rfl
-          change Simulation.Interaction.Rel (Instr.RuntimeAtRel output)
-            (Simulation.Interaction.bind
-              (Instr.openRunAt (.prim .iszero) input stEmpty)
-              (fun r => Block.openRunBody rest' r.2 r.1))
-            (Simulation.Interaction.bind
-              (Instr.openRunAt (.prim .eq)
-                { input with slots := .literal (EvmYul.UInt256.ofNat 0) :: input.slots }
-                pushedEmpty)
-              (fun r => Block.openRunBody rest' r.2 r.1))
-          rw [hL, hR]
-          exact .done (.error rfl)
-      | cons x xs =>
-          let st0 : EVMState := ⟨shared, pc, x :: xs, execLen⟩
-          let stL := st0.replaceStackAndIncrPC
-            (EvmYul.Stack.push xs (EvmYul.UInt256.isZero x)) 1
-          let pushed := st0.replaceStackAndIncrPC
-            (st0.stack.push (EvmYul.UInt256.ofNat 0))
-            (Assembly.pushPcDelta (EvmYul.UInt256.ofNat 0))
-          let stR := pushed.replaceStackAndIncrPC
-            (EvmYul.Stack.push xs (EvmYul.UInt256.eq (EvmYul.UInt256.ofNat 0) x)) 1
-          have hL :
-              Instr.openRunAt (.prim .iszero) input st0 =
-                .done (.ok (stL, midShape)) := by
-            unfold Instr.openRunAt Control.Instr.runAt
-            rw [hIszeroType]
-            rfl
-          have hR :
-              Instr.openRunAt (.prim .eq)
-                { input with slots := .literal (EvmYul.UInt256.ofNat 0) :: input.slots }
-                pushed = .done (.ok (stR, midShape)) := by
-            unfold Instr.openRunAt Control.Instr.runAt
-            rw [hEqType]
-            rfl
-          change Simulation.Interaction.Rel (Instr.RuntimeAtRel output)
-            (Simulation.Interaction.bind
-              (Instr.openRunAt (.prim .iszero) input st0)
-              (fun r => Block.openRunBody rest' r.2 r.1))
-            (Simulation.Interaction.bind
-              (Instr.openRunAt (.prim .eq)
-                { input with slots := .literal (EvmYul.UInt256.ofNat 0) :: input.slots }
-                pushed)
-              (fun r => Block.openRunBody rest' r.2 r.1))
-          rw [hL, hR]
-          change Simulation.Interaction.Rel (Instr.RuntimeAtRel output)
-            (Block.openRunBody rest' midShape stL)
-            (Block.openRunBody rest' midShape stR)
-          have hSame : SameRuntimeData stL stR := by
-            have hVal := uint256_eq_zero_eq_iszero x
-            simp [SameRuntimeData, Assembly.eraseRuntimeControl, st0, stL, stR, pushed,
-              EvmYul.EVM.State.replaceStackAndIncrPC, EvmYul.EVM.State.incrPC,
-              EvmYul.Stack.push, hVal]
-          exact InteractionCongruence.Block.openRunBody_runtimeRel
-            hRestType hPC hSame
 
 theorem openRunBody_cancelPost_congr :
     ∀ (body : List Instr) (input output : Shape) (state1 state2 : EVMState),
@@ -502,8 +290,7 @@ theorem openRunBody_cancelPost_congr :
           have hTailPC := forall_pcIndependent_tail_of_cons hPC
           rw [cancelPostBody_cons]
           split
-          · -- .push v, .pop :: rest' => rest'
-            rename_i v rest' hPeep
+          · rename_i v rest' hPeep
             have hMiddle : middle = { input with slots := .literal v :: input.slots } := by
               simpa [Instr.type?] using hHeadType.symm
             subst hMiddle
@@ -556,206 +343,7 @@ theorem openRunBody_cancelPost_congr :
               (Simulation.Interaction.Rel.trans hCong ihRest) ?_
             rintro l r ⟨m, ha, hb⟩
             exact runtimeAtRel_trans ha hb
-          · -- .push v, .prim .eq :: rest'
-            rename_i v rest' hPeep
-            have hMiddle : middle = { input with slots := .literal v :: input.slots } := by
-              simpa [Instr.type?] using hHeadType.symm
-            subst hMiddle
-            have hPushRel :
-                SameRuntimeData
-                  (state1.replaceStackAndIncrPC (state1.stack.push v) (Assembly.pushPcDelta v))
-                  (state2.replaceStackAndIncrPC (state2.stack.push v) (Assembly.pushPcDelta v)) :=
-              SameRuntimeData.replaceStackAndIncrPC (pcΔ := Assembly.pushPcDelta v) hRel
-                (congrArg (fun st => st.push v) (SameRuntimeData.stack_eq hRel))
-            have ihRest :=
-              openRunBody_cancelPost_congr rest
-                { input with slots := .literal v :: input.slots } output
-                (state1.replaceStackAndIncrPC (state1.stack.push v) (Assembly.pushPcDelta v))
-                (state2.replaceStackAndIncrPC (state2.stack.push v) (Assembly.pushPcDelta v))
-                hTailType hTailPC hPushRel
-            rw [hPeep] at ihRest
-            have hRHS :
-                Block.openRunBody (Instr.push v :: rest) input state2 =
-                  Block.openRunBody rest
-                    { input with slots := .literal v :: input.slots }
-                    (state2.replaceStackAndIncrPC (state2.stack.push v) (Assembly.pushPcDelta v)) :=
-              openRunBody_push_cons v rest input state2
-            split
-            · rename_i hv0
-              subst hv0
-              have hEqBodyType :
-                  Block.bodyType? (.prim .eq :: rest')
-                    { input with slots := .literal (EvmYul.UInt256.ofNat 0) :: input.slots } =
-                    some output := by
-                have ihT := cancelPostBody_bodyType? rest
-                  { input with slots := .literal (EvmYul.UInt256.ofNat 0) :: input.slots }
-                  output hTailType
-                rw [hPeep] at ihT
-                exact ihT
-              have hRest'PC : rest'.Forall Instr.ProgramCounterIndependent := by
-                have hp := cancelPostBody_pcIndependent hTailPC
-                rw [hPeep] at hp
-                exact forall_pcIndependent_tail_of_cons hp
-              have hStep := openRunBody_iszero_vs_push0_eq rest' input output state1
-                hEqBodyType hRest'PC
-              rw [hRHS]
-              refine Simulation.Interaction.Rel.mono
-                (Simulation.Interaction.Rel.trans hStep ihRest) ?_
-              rintro l r ⟨m, ha, hb⟩
-              exact runtimeAtRel_trans ha hb
-            · rw [openRunBody_push_cons v (.prim .eq :: rest') input state1, hRHS]
-              exact ihRest
-          · -- .push v, .push v' :: rest'
-            rename_i v v' rest' hPeep
-            have hMiddle : middle = { input with slots := .literal v :: input.slots } := by
-              simpa [Instr.type?] using hHeadType.symm
-            subst hMiddle
-            have hPushRel :
-                SameRuntimeData
-                  (state1.replaceStackAndIncrPC (state1.stack.push v) (Assembly.pushPcDelta v))
-                  (state2.replaceStackAndIncrPC (state2.stack.push v) (Assembly.pushPcDelta v)) :=
-              SameRuntimeData.replaceStackAndIncrPC (pcΔ := Assembly.pushPcDelta v) hRel
-                (congrArg (fun st => st.push v) (SameRuntimeData.stack_eq hRel))
-            have ihRest :=
-              openRunBody_cancelPost_congr rest
-                { input with slots := .literal v :: input.slots } output
-                (state1.replaceStackAndIncrPC (state1.stack.push v) (Assembly.pushPcDelta v))
-                (state2.replaceStackAndIncrPC (state2.stack.push v) (Assembly.pushPcDelta v))
-                hTailType hTailPC hPushRel
-            rw [hPeep] at ihRest
-            have hRHS :
-                Block.openRunBody (Instr.push v :: rest) input state2 =
-                  Block.openRunBody rest
-                    { input with slots := .literal v :: input.slots }
-                    (state2.replaceStackAndIncrPC (state2.stack.push v) (Assembly.pushPcDelta v)) :=
-              openRunBody_push_cons v rest input state2
-            split
-            · rename_i hCond
-              rcases hCond with ⟨hvv, _⟩
-              subst hvv
-              let s1v := state1.replaceStackAndIncrPC (state1.stack.push v) (Assembly.pushPcDelta v)
-              obtain ⟨dupState1, hDupStep, hDupRel⟩ :=
-                dup1_after_push_sameRuntimeData s1v v state1.stack
-                  (by simp [s1v, EvmYul.EVM.State.replaceStackAndIncrPC,
-                    EvmYul.EVM.State.incrPC, EvmYul.Stack.push]) (Assembly.pushPcDelta v)
-              have hDupType :
-                  Instr.type? (.dup 0)
-                      { input with slots := .literal v :: input.slots } =
-                    some { input with slots := .literal v :: .literal v :: input.slots } := by
-                simp [Instr.type?, Shape.get?]
-              have hLHS :
-                  Block.openRunBody (.push v :: .dup 0 :: rest') input state1 =
-                    Block.openRunBody rest'
-                      { input with slots := .literal v :: .literal v :: input.slots }
-                      dupState1 := by
-                rw [openRunBody_push_cons v (.dup 0 :: rest') input state1]
-                rw [openRunBody_nonprim_cons (by intro op; simp)]
-                simp [TypedCfg.Instr.runAt, hDupType, Instr.runState, Option.elim, s1v, hDupStep]
-              have hMidPush :
-                  Block.openRunBody (.push v :: rest')
-                      { input with slots := .literal v :: input.slots } s1v =
-                    Block.openRunBody rest'
-                      { input with slots := .literal v :: .literal v :: input.slots }
-                      (s1v.replaceStackAndIncrPC (s1v.stack.push v) (Assembly.pushPcDelta v)) :=
-                openRunBody_push_cons v rest' _ s1v
-              rw [hMidPush] at ihRest
-              have hRest'Type :
-                  Block.bodyType? rest'
-                    { input with slots := .literal v :: .literal v :: input.slots } =
-                    some output := by
-                have ihT := cancelPostBody_bodyType? rest
-                  { input with slots := .literal v :: input.slots } output hTailType
-                rw [hPeep] at ihT
-                simpa [Block.bodyType?, Instr.type?] using ihT
-              have hRest'PC : rest'.Forall Instr.ProgramCounterIndependent := by
-                have hp := cancelPostBody_pcIndependent hTailPC
-                rw [hPeep] at hp
-                exact forall_pcIndependent_tail_of_cons hp
-              have hCong :=
-                InteractionCongruence.Block.openRunBody_runtimeRel
-                  hRest'Type hRest'PC hDupRel
-              rw [hLHS, hRHS]
-              refine Simulation.Interaction.Rel.mono
-                (Simulation.Interaction.Rel.trans hCong ihRest) ?_
-              rintro l r ⟨m, ha, hb⟩
-              exact runtimeAtRel_trans ha hb
-            · rw [openRunBody_push_cons v (.push v' :: rest') input state1, hRHS]
-              exact ihRest
-          · -- .push v, .dup 0 :: rest'
-            rename_i v rest' hPeep
-            have hMiddle : middle = { input with slots := .literal v :: input.slots } := by
-              simpa [Instr.type?] using hHeadType.symm
-            subst hMiddle
-            have hPushRel :
-                SameRuntimeData
-                  (state1.replaceStackAndIncrPC (state1.stack.push v) (Assembly.pushPcDelta v))
-                  (state2.replaceStackAndIncrPC (state2.stack.push v) (Assembly.pushPcDelta v)) :=
-              SameRuntimeData.replaceStackAndIncrPC (pcΔ := Assembly.pushPcDelta v) hRel
-                (congrArg (fun st => st.push v) (SameRuntimeData.stack_eq hRel))
-            have ihRest :=
-              openRunBody_cancelPost_congr rest
-                { input with slots := .literal v :: input.slots } output
-                (state1.replaceStackAndIncrPC (state1.stack.push v) (Assembly.pushPcDelta v))
-                (state2.replaceStackAndIncrPC (state2.stack.push v) (Assembly.pushPcDelta v))
-                hTailType hTailPC hPushRel
-            rw [hPeep] at ihRest
-            have hRHS :
-                Block.openRunBody (Instr.push v :: rest) input state2 =
-                  Block.openRunBody rest
-                    { input with slots := .literal v :: input.slots }
-                    (state2.replaceStackAndIncrPC (state2.stack.push v) (Assembly.pushPcDelta v)) :=
-              openRunBody_push_cons v rest input state2
-            split
-            · let s1v := state1.replaceStackAndIncrPC (state1.stack.push v) (Assembly.pushPcDelta v)
-              obtain ⟨dupState1, hDupStep, hDupRel⟩ :=
-                dup1_after_push_sameRuntimeData s1v v state1.stack
-                  (by simp [s1v, EvmYul.EVM.State.replaceStackAndIncrPC,
-                    EvmYul.EVM.State.incrPC, EvmYul.Stack.push]) (Assembly.pushPcDelta v)
-              have hDupType :
-                  Instr.type? (.dup 0)
-                      { input with slots := .literal v :: input.slots } =
-                    some { input with slots := .literal v :: .literal v :: input.slots } := by
-                simp [Instr.type?, Shape.get?]
-              have hMidDup :
-                  Block.openRunBody (.dup 0 :: rest')
-                      { input with slots := .literal v :: input.slots } s1v =
-                    Block.openRunBody rest'
-                      { input with slots := .literal v :: .literal v :: input.slots }
-                      dupState1 := by
-                rw [openRunBody_nonprim_cons (by intro op; simp)]
-                simp [TypedCfg.Instr.runAt, hDupType, Instr.runState, Option.elim, hDupStep]
-              rw [hMidDup] at ihRest
-              have hLHS :
-                  Block.openRunBody (.push v :: .push v :: rest') input state1 =
-                    Block.openRunBody rest'
-                      { input with slots := .literal v :: .literal v :: input.slots }
-                      (s1v.replaceStackAndIncrPC (s1v.stack.push v) (Assembly.pushPcDelta v)) := by
-                rw [openRunBody_push_cons v (.push v :: rest') input state1]
-                exact openRunBody_push_cons v rest' _ s1v
-              have hRest'Type :
-                  Block.bodyType? rest'
-                    { input with slots := .literal v :: .literal v :: input.slots } =
-                    some output := by
-                have ihT := cancelPostBody_bodyType? rest
-                  { input with slots := .literal v :: input.slots } output hTailType
-                rw [hPeep] at ihT
-                simpa [Block.bodyType?, hDupType] using ihT
-              have hRest'PC : rest'.Forall Instr.ProgramCounterIndependent := by
-                have hp := cancelPostBody_pcIndependent hTailPC
-                rw [hPeep] at hp
-                exact forall_pcIndependent_tail_of_cons hp
-              have hCong :=
-                InteractionCongruence.Block.openRunBody_runtimeRel
-                  hRest'Type hRest'PC hDupRel.symm
-              rw [hLHS, hRHS]
-              refine Simulation.Interaction.Rel.mono
-                (Simulation.Interaction.Rel.trans hCong ihRest) ?_
-              rintro l r ⟨m, ha, hb⟩
-              exact runtimeAtRel_trans ha hb
-            · rw [openRunBody_push_cons v (.dup 0 :: rest') input state1, hRHS]
-              exact ihRest
-          · -- keep arm
-            have hHead :=
+          · have hHead :=
               InteractionCongruence.Instr.openRunAt_runtimeRel hHeadType hHeadPC hRel
             unfold InteractionSemantics.Block.openRunBody Control.Block.runBody
             apply Simulation.Interaction.Rel.bind hHead
@@ -948,7 +536,7 @@ theorem openStep_postPeepholeProgram_congr
         (List.forall_iff_forall_mem.mp hIndependent) block hMem
       exact openRun_postPeepholeBlock_congr block hBlockTyped hBlockIndep hRel
 
-@[irreducible] def seamSteps : Nat := 8
+@[irreducible] def seamSteps : Nat := 16
 
 abbrev stage1Program (program : Program) : Program :=
   MetadataStrip.stripAllBlocksProgram (postPeepholeProgram (postPeepholeProgram program))
@@ -1175,8 +763,15 @@ theorem blockPcIndependent_of_check {block : Block}
       cases op <;> simp at hOne ⊢
   | _ => trivial
 
+def hasSingleShuffleCand (block : Block) : Bool :=
+  block.body.any fun instr =>
+    match instr with
+    | .dup _ | .swap _ | .pop => true
+    | _ => false
+
 def singleCandidateBlock? (block : Block) : Option Block := do
   if VirtualStack.hasRuntimeEvent block then pure () else none
+  if hasSingleShuffleCand block then pure () else none
   let candidates ← VirtualStack.candidate? [block]
   match candidates with
   | [target] =>
@@ -1215,7 +810,11 @@ theorem singleCandidateBlock?_parts {block target : Block}
   | false => simp [hEv] at h
   | true =>
       simp only [hEv, if_true, pure_bind] at h
-      cases hCand : VirtualStack.candidate? [block] with
+      cases hShuf : hasSingleShuffleCand block with
+      | false => simp [hShuf] at h
+      | true =>
+          simp only [hShuf, if_true, pure_bind] at h
+          cases hCand : VirtualStack.candidate? [block] with
       | none => simp [hCand] at h
       | some cands =>
           simp only [hCand, Bind.bind, Option.bind] at h
@@ -1485,40 +1084,191 @@ theorem openStep_canonSinglesProgram_congr
       exact openRun_canonSingleBlock_congr block hBlockTyped hBlockIndep hRel
         (hReal block hFind)
 
-@[irreducible] def fullVirtualBlocks (base : Program) : List Block :=
-  (checkedPostCleanProgram
-    (VirtualStack.canonProgram
-      (canonSinglesProgram
-        (MetadataStrip.stripMetadataProgram base)))).blocks
+def canonSingleBlockMode (useOpt : Bool) (block : Block) : Block :=
+  if useOpt then canonSingleBlock block else block
 
-def fullVirtualTransform (base : Program) : Program :=
+def canonSinglesProgramMode (useOpt : Bool) (program : Program) : Program :=
+  if useOpt then canonSinglesProgram program else program
+
+@[simp] theorem canonSingleBlockMode_input (useOpt : Bool) (b : Block) :
+    (canonSingleBlockMode useOpt b).input = b.input := by
+  cases useOpt <;> simp [canonSingleBlockMode]
+
+@[simp] theorem canonSinglesProgramMode_entry (useOpt : Bool) (p : Program) :
+    (canonSinglesProgramMode useOpt p).entry = p.entry := by
+  cases useOpt <;> simp [canonSinglesProgramMode]
+
+theorem findBlock?_canonSinglesProgramMode (useOpt : Bool) (program : Program) (label : Label) :
+    (canonSinglesProgramMode useOpt program).findBlock? label =
+      (program.findBlock? label).map (canonSingleBlockMode useOpt) := by
+  cases useOpt with
+  | true => simpa [canonSinglesProgramMode, canonSingleBlockMode] using findBlock?_canonSinglesProgram program label
+  | false => cases h : program.findBlock? label <;> simp [canonSinglesProgramMode, canonSingleBlockMode, h]
+
+theorem hasRuntimeEvent_of_canonSingleBlockMode {useOpt : Bool} {b : Block}
+    (h : VirtualStack.hasRuntimeEvent (canonSingleBlockMode useOpt b) = true) :
+    VirtualStack.hasRuntimeEvent b = true := by
+  cases useOpt with
+  | true => exact hasRuntimeEvent_of_canonSingleBlock (by simpa [canonSingleBlockMode] using h)
+  | false => simpa [canonSingleBlockMode] using h
+
+theorem canonSinglesProgramMode_wellTyped {useOpt : Bool} {program : Program}
+    (h : program.WellTyped) :
+    (canonSinglesProgramMode useOpt program).WellTyped := by
+  cases useOpt with
+  | true => exact canonSinglesProgram_wellTyped h
+  | false => exact h
+
+theorem canonSinglesProgramMode_programCounterIndependent {useOpt : Bool} {program : Program}
+    (h : program.ProgramCounterIndependent) :
+    (canonSinglesProgramMode useOpt program).ProgramCounterIndependent := by
+  cases useOpt with
+  | true => exact canonSinglesProgram_programCounterIndependent h
+  | false => exact h
+
+theorem openStep_canonSinglesProgramMode_congr
+    {useOpt : Bool} {program : Program} {label : Label}
+    {state1 state2 : EVMState}
+    (hTyped : program.WellTyped)
+    (hIndependent : program.ProgramCounterIndependent)
+    (hRel : SameRuntimeData state1 state2)
+    (hReal : ∀ block, program.findBlock? label = some block →
+      VirtualStack.hasRuntimeEvent block = true →
+      StackRealizes block.input state1) :
+    Simulation.Interaction.Rel InteractionCongruence.Block.RuntimeOutcomeRel
+      (InteractionSemantics.Program.openStep program label state1)
+      (InteractionSemantics.Program.openStep (canonSinglesProgramMode useOpt program) label state2) := by
+  cases useOpt with
+  | true => exact openStep_canonSinglesProgram_congr hTyped hIndependent hRel hReal
+  | false => exact InteractionCongruence.Program.openStep_runtimeRel hTyped hIndependent hRel
+
+def checkedPostCleanProgramMode (useOpt : Bool) (program : Program) : Program :=
+  if useOpt then
+    checkedPostCleanProgram program
+  else if program.wellTyped? && program.programCounterIndependent? then
+    program
+  else
+    { entry := program.entry, blocks := [] }
+
+@[simp] theorem checkedPostCleanProgramMode_entry (useOpt : Bool) (program : Program) :
+    (checkedPostCleanProgramMode useOpt program).entry = program.entry := by
+  cases useOpt with
+  | true => exact checkedPostCleanProgram_entry program
+  | false =>
+      simp only [checkedPostCleanProgramMode, Bool.false_eq_true, ↓reduceIte]
+      split <;> rfl
+
+theorem checkedPostCleanProgramMode_wellTyped_first {useOpt : Bool} {program : Program}
+    (hTypedOut : (checkedPostCleanProgramMode useOpt program).WellTyped) :
+    program.WellTyped := by
+  cases useOpt with
+  | true => exact (checkedPostCleanProgram_wellTyped_parts hTypedOut).1
+  | false =>
+      simp only [checkedPostCleanProgramMode, Bool.false_eq_true, ↓reduceIte] at hTypedOut
+      by_cases hCond : (program.wellTyped? && program.programCounterIndependent?) = true
+      · rw [if_pos hCond] at hTypedOut; exact hTypedOut
+      · rw [if_neg hCond] at hTypedOut; exact False.elim (hTypedOut.2.2.1 rfl)
+
+def CheckedPostStepRelMode (useOpt : Bool) (program : Program) (label : Label) (st1 st2 : EVMState) : Prop :=
+  if useOpt then CheckedPostStepRel program label st1 st2 else SameRuntimeData st1 st2
+
+theorem checkedPostStepRelMode_entry (useOpt : Bool) (program : Program) (st : EVMState) :
+    CheckedPostStepRelMode useOpt program program.entry st st := by
+  cases useOpt with
+  | true => exact checkedPostStepRel_entry program st
+  | false => exact SameRuntimeData.refl st
+
+def CheckedPostOutcomeRelMode (useOpt : Bool) (program : Program) :
+    Except EVMException Outcome → Except EVMException Outcome → Prop :=
+  fun o1 o2 =>
+    (∃ next s1 s2,
+      o1 = .ok (.jump next s1) ∧
+      o2 = .ok (.jump next s2) ∧
+      CheckedPostStepRelMode useOpt program next s1 s2) ∨
+    (InteractionCongruence.Block.RuntimeOutcomeRel o1 o2 ∧
+      ∀ next s, o1 ≠ .ok (.jump next s))
+
+theorem openStep_checkedPostCleanProgramMode_congr
+    {useOpt : Bool} {program : Program} {label : Label}
+    {state1 state2 : EVMState}
+    (hTypedOut : (checkedPostCleanProgramMode useOpt program).WellTyped)
+    (hStep : CheckedPostStepRelMode useOpt program label state1 state2) :
+    Simulation.Interaction.Rel (CheckedPostOutcomeRelMode useOpt program)
+      (InteractionSemantics.Program.openStep program label state1)
+      (InteractionSemantics.Program.openStep
+        (checkedPostCleanProgramMode useOpt program) label state2) := by
+  cases useOpt with
+  | true =>
+      simpa [checkedPostCleanProgramMode, CheckedPostOutcomeRelMode, CheckedPostStepRelMode] using
+        openStep_checkedPostCleanProgram_congr hTypedOut hStep
+  | false =>
+      simp only [checkedPostCleanProgramMode, Bool.false_eq_true, ↓reduceIte] at hTypedOut ⊢
+      by_cases hCond : (program.wellTyped? && program.programCounterIndependent?) = true
+      · rw [if_pos hCond] at hTypedOut ⊢
+        have hBoth : program.wellTyped? = true ∧ program.programCounterIndependent? = true := by
+          simpa [Bool.and_eq_true] using hCond
+        have hPC := Program.programCounterIndependent_of_check hBoth.2
+        have hRel : SameRuntimeData state1 state2 := by
+          simpa [CheckedPostStepRelMode] using hStep
+        refine Simulation.Interaction.Rel.mono
+          (InteractionCongruence.Program.openStep_runtimeRel hTypedOut hPC hRel) ?_
+        intro o1 o2 hR
+        cases o1 with
+        | error _ => exact Or.inr ⟨hR, by simp⟩
+        | ok v1 =>
+            cases v1 with
+            | jump next s1 =>
+                cases hR with
+                | ok hOut =>
+                    cases hOut with
+                    | jump _ hS12 =>
+                        rename_i s2
+                        exact Or.inl ⟨next, s1, s2, rfl, rfl, hS12⟩
+            | fallthrough _ | returnDispatch _ | halt _ _ | invalid _ =>
+                exact Or.inr ⟨hR, by simp⟩
+      · rw [if_neg hCond] at hTypedOut
+        exact False.elim (hTypedOut.2.2.1 rfl)
+
+@[irreducible] def fullVirtualBlocksMode (useOpt : Bool) (base : Program) : List Block :=
+  (checkedPostCleanProgramMode useOpt
+    (VirtualStack.canonProgramMode useOpt
+      (canonSinglesProgramMode useOpt
+        (MetadataStrip.stripMetadataProgramMode useOpt base)))).blocks
+
+def fullVirtualTransformMode (useOpt : Bool) (base : Program) : Program :=
   { entry := base.entry
-    blocks := fullVirtualBlocks base }
+    blocks := fullVirtualBlocksMode useOpt base }
 
-@[simp] theorem fullVirtualTransform_entry (base : Program) :
-    (fullVirtualTransform base).entry = base.entry := rfl
+@[simp] theorem fullVirtualTransformMode_entry (useOpt : Bool) (base : Program) :
+    (fullVirtualTransformMode useOpt base).entry = base.entry := rfl
 
-theorem fullVirtualTransform_eq (base : Program) :
-    fullVirtualTransform base =
-      checkedPostCleanProgram
-        (VirtualStack.canonProgram
-          (canonSinglesProgram
-            (MetadataStrip.stripMetadataProgram base))) := by
-  unfold fullVirtualTransform fullVirtualBlocks
+theorem fullVirtualTransformMode_eq (useOpt : Bool) (base : Program) :
+    fullVirtualTransformMode useOpt base =
+      checkedPostCleanProgramMode useOpt
+        (VirtualStack.canonProgramMode useOpt
+          (canonSinglesProgramMode useOpt
+            (MetadataStrip.stripMetadataProgramMode useOpt base))) := by
+  unfold fullVirtualTransformMode fullVirtualBlocksMode
   have hE :
-      (checkedPostCleanProgram
-        (VirtualStack.canonProgram
-          (canonSinglesProgram
-            (MetadataStrip.stripMetadataProgram base)))).entry = base.entry := by
+      (checkedPostCleanProgramMode useOpt
+        (VirtualStack.canonProgramMode useOpt
+          (canonSinglesProgramMode useOpt
+            (MetadataStrip.stripMetadataProgramMode useOpt base)))).entry = base.entry := by
     simp
   cases hP :
-    checkedPostCleanProgram
-      (VirtualStack.canonProgram
-        (canonSinglesProgram
-          (MetadataStrip.stripMetadataProgram base)))
+    checkedPostCleanProgramMode useOpt
+      (VirtualStack.canonProgramMode useOpt
+        (canonSinglesProgramMode useOpt
+          (MetadataStrip.stripMetadataProgramMode useOpt base)))
   rw [hP] at hE
   subst hE
   rfl
+
+abbrev fullVirtualTransform (base : Program) : Program :=
+  fullVirtualTransformMode true base
+
+@[simp] theorem fullVirtualTransform_entry (base : Program) :
+    (fullVirtualTransform base).entry = base.entry := rfl
 
 end PostVirtualCleanup
 end TypedCfg
