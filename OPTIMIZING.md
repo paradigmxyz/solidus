@@ -333,45 +333,35 @@ Everything else — every compiler pass, every IR, every internal proof — is f
 game. Internal proofs are implementation detail: restructure, split, merge, or
 rewrite them however you like, as long as `check` stays green.
 
-### Freeze-closure checks (import-level and definition-level)
+### Is it still our theorem?
 
-Two checkers guard the freeze cone against an adversary who keeps the frozen
-file hashes but redefines something the frozen statements depend on:
+File hashes say that the text of the statement did not change. They do not say
+that its meaning did not: a frozen file imports modules you can edit, and an
+imported Lean module can redefine a name, add an instance, or add notation or a
+macro that rewrites what comes after it.
 
-- `scripts/check_frozen_closure.py benchmarks/frozen_manifest.txt` — IMPORT-level
-  closure: every frozen `.lean` may only `import` another frozen file, a pinned
-  package, or an explicitly `#allow`-ed module. Fast, but blind to *which*
-  symbols of an allowed import are actually used; the `#allow:` residuals are
-  documented promises that the frozen definitions do not touch those modules'
-  symbols.
+`scripts/check_statement.lean TRUSTED SUBMITTED` compares what the kernel ends
+up with. `TRUSTED` is `.lake/build/lib/lean` in a build of main, `SUBMITTED` the
+same directory of the submission. It checks three things:
 
-- `lake env lean --run scripts/check_frozen_defs.lean` — DEFINITION-level
-  closure, which verifies those promises. It walks the actual definitional cone
-  from the two public theorem statements (types only — proofs are mutable) and
-  from every declaration in the relocated spec modules (`Solidus.Defs`,
-  `.Bridge`, `.SourceRun`, `.Decode`, `.Frontend`, `Correctness`), following
-  used-constant references through type *and* value of frozen definitions. It
-  PASSES only if every reached constant lives in a frozen-manifest module, an
-  `EvmYul.*` module (pinned, treated as terminal), or Lean core. The walk stops
-  at an explicit allowlist — the deliberately-mutable `compile?`/`compileUnlinked?`
-  entry family (the compiler entries plus the artifact/certificate/image-bytes
-  projections the theorems quantify *over*, not over their contents); see the
-  allowlist comments in the script for the per-constant justification. On failure
-  it prints each escaping constant, its origin module, and the immediate frozen
-  parent that referenced it, then exits nonzero. Requires a built
-  `EvmCompiler.Correctness` (`lake build EvmCompiler.Correctness`); runtime is
-  ~20s once built. This check reads the environment as built, so it reflects the
-  current (possibly uncommitted) sources.
+- **Same statement, same program.** The public theorems, the program that prints
+  the bytes (`Solidus/Main.lean`), and every definition they reach, are the same
+  terms in both builds. Only the body of `Solidus.compile?` may differ. The bytecode
+  interpreter that the statement uses (`openRunNResult`) counts as part of it.
+- **Real proof.** The kernel checks everything the proofs use again, starting
+  from the pinned packages, and allows only the three standard axioms.
+- **Same code.** Anything that makes the program run other code than the
+  definitions say (`implemented_by`, `extern`, `export`, `initialize`) is on main
+  too. A faster version needs a `csimp` lemma, and the kernel checks it.
 
-  Status: the definition-level check PASSES. The 29 escaping constants that
-  failed earlier snapshots were relocated into frozen modules during the freeze
-  finalization; the single remaining residual,
-  `Assembly.Compact.InteractionSemantics.openRunNResult` (referenced by the
-  `Solidus.compile_correct` statement), is accepted because its containment is
-  proved outright in `EvmCompiler/Solidus/OpenRunContainment.lean`
-  (`openRun_triangulated` et al.). The checker reports it as an accepted
-  proved-contained residual, not an allowlist entry (the allowlist is only for
-  the `compile?`-entry family).
+It reads the submission's build without running any code from it.
+
+Run it from a checkout of main, never from the submission. Building a submission
+runs its code, so build main where that code cannot write. It takes about 90
+seconds and 9 GB of memory.
+
+`scripts/check_frozen_closure.py benchmarks/frozen_manifest.txt` stays as a fast
+first answer: a frozen file may import only the modules the manifest names.
 
 ## Timing
 

@@ -301,20 +301,15 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/opt_harness.sh check
+          lake build EvmCompiler.Solidus.Main
 
-      # ---- (b2) DEFINITION-LEVEL FROZEN-CLOSURE GATE ------------------------
-      #      Stronger than the import-level check_frozen_closure.py (job 1):
-      #      walks the actual definitional cone of the two frozen public
-      #      theorems (compile_correct / compile_correct_creation) and every
-      #      frozen spec-module declaration, and FAILS (nonzero exit) if any
-      #      reached constant lives in a mutable module outside the documented
-      #      accepted-residuals list (openRunNResult, proved contained by
-      #      EvmCompiler/Solidus/OpenRunContainment.lean). Needs the oleans the
-      #      proof gate just built, so it is sequenced right after it.
-      - name: Frozen definition-closure check
-        run: |
-          set -euo pipefail
-          lake env lean --run scripts/check_frozen_defs.lean
+      # ---- (b2) What the statement job reads.
+      - name: Upload the built theorem
+        uses: actions/upload-artifact@v4
+        with:
+          name: submission-lib
+          path: .lake/build/lib/lean
+          include-hidden-files: true
 
       # ---- solc pin for the determinism compile (proof gate does not need it).
       - name: Install pinned solc (${{ env.SOLC_VERSION }})
@@ -332,7 +327,7 @@ jobs:
       - name: Build backend exe
         run: |
           set -euo pipefail
-          lake build solidus-backend
+          lake build solidus solidus-backend
 
       # ---- Python deps for output validation. The determinism step below runs
       #      the wrapper with SOLC_LEAN_VALIDATE_OUTPUT=1, which schema-checks
@@ -456,3 +451,39 @@ jobs:
           "${FORGE}" --version | head -n 1
           ./scripts/test_solidity_forge_compare.sh
           ./scripts/test_solidity_forge_compare_optimized.sh
+
+  # ---------------------------------------------------------------------------
+  # JOB 3 — is it still our theorem? Building a submission runs its code, so main
+  # is built here, on a machine that the submission never touched, and the check
+  # comes from main too. See OPTIMIZING.md, "Is it still our theorem?".
+  # ---------------------------------------------------------------------------
+  same-theorem:
+    name: same theorem as main
+    needs: proof-and-determinism
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+      - name: Install elan
+        run: |
+          set -euo pipefail
+          curl -sSf https://elan.lean-lang.org/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build main
+        run: |
+          set -euo pipefail
+          lake exe cache get
+          lake build EvmCompiler.Correctness EvmCompiler.Solidus.Main
+      - name: Download the built theorem
+        uses: actions/download-artifact@v4
+        with:
+          name: submission-lib
+          path: ${{ runner.temp }}/submission
+      - name: Compare
+        run: |
+          lake env lean --run scripts/check_statement.lean \
+            .lake/build/lib/lean "$RUNNER_TEMP/submission"

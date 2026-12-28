@@ -37,5 +37,8 @@ package «solidus» {
 @[default_target]
 lean_lib «EvmCompiler»
 
+lean_exe «solidus» where
+  root := `EvmCompiler.Solidus.Main
+
 lean_exe «solidus-backend» where
   root := `EvmCompiler.BackendCli
