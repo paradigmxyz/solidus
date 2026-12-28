@@ -280,6 +280,67 @@ theorem compileVerifiedStackObjectArtifactWithLinkerSymbols?_decodingCorrect_wit
     (Assembly.Compact.compile?_decodingCorrect_with_suffix
       hCompact (verifiedCodeSentinel ++ plan.payload ++ suffix))
 
+/-- What a proof about emitted code needs from a compiled object: the code was
+compiled in the artifact's own context, and the image is that code followed by
+the artifact's payload. It holds for every successful compile, and for a compiled
+image whose immutables were patched at deployment. -/
+def Assembled (object : Object) (artifact : VerifiedStackObjectArtifact) :
+    Prop :=
+  object.compileVerifiedStackCodeArtifactIn? artifact.computed.context =
+      some artifact.codeArtifact ∧
+    artifact.image.bytes =
+      artifact.codeArtifact.bytes ++ artifact.computed.payload
+
+theorem assembled_of_compile
+    {object : Object} {linkerSymbols : List (Name × Word)}
+    {artifact : VerifiedStackObjectArtifact}
+    (hCompile :
+      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
+          linkerSymbols = some artifact) :
+    object.Assembled artifact := by
+  obtain ⟨_children, plan, _codeArtifact, _hChildren, _hPlan, _hFinish, hCode,
+      _hArtifactChildren, hContext, _hChildImages, hPayload, hImage⟩ :=
+    compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts hCompile
+  exact ⟨by rw [hContext]; exact hCode, by rw [hPayload]; exact hImage⟩
+
+namespace Assembled
+
+theorem sentinelImage {object : Object}
+    {artifact : VerifiedStackObjectArtifact}
+    (hObject : object.Assembled artifact) :
+    ∃ payload, artifact.image.bytes =
+      artifact.codeArtifact.compact.bytes.toList ++ verifiedCodeSentinel ++
+        payload := by
+  obtain ⟨hCode, hImage⟩ := hObject
+  obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
+      _hPins, _hCompact, hBytes, _hMarker⟩ :=
+    compileVerifiedStackCodeArtifactIn?_parts hCode
+  exact ⟨artifact.computed.payload, by rw [hImage, hBytes]⟩
+
+theorem decodingCorrect_withCodeSuffix {object : Object}
+    {artifact : VerifiedStackObjectArtifact}
+    (hObject : object.Assembled artifact) (suffix : List UInt8) :
+    Assembly.Compact.DecodingCorrect artifact.codeArtifact.compact.program
+      (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix)) := by
+  obtain ⟨hCode, hImage⟩ := hObject
+  rw [hImage]
+  obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
+      _hPins, hCompact, hBytes, _hMarker⟩ :=
+    compileVerifiedStackCodeArtifactIn?_parts hCode
+  rw [hBytes]
+  simpa [List.append_assoc] using
+    (Assembly.Compact.compile?_decodingCorrect_with_suffix hCompact
+      (verifiedCodeSentinel ++ artifact.computed.payload ++ suffix))
+
+theorem decodingCorrect {object : Object}
+    {artifact : VerifiedStackObjectArtifact}
+    (hObject : object.Assembled artifact) :
+    Assembly.Compact.DecodingCorrect artifact.codeArtifact.compact.program
+      (Assembly.Bytecode.ofList artifact.image.bytes) := by
+  simpa using hObject.decodingCorrect_withCodeSuffix []
+
+end Assembled
+
 mutual
   inductive VerifiedStackObjectArtifact.ValidFor
       (linkerSymbols : List (Name × Word)) :

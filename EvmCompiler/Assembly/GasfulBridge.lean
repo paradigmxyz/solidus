@@ -9641,7 +9641,7 @@ theorem runRefinesOpen_stop_success
   apply RunRefinesOpen.completed
   · simpa [Nat.add_comm] using hExec
   · exact DoneRel.success
-      (OpenSameData.of_sameData (sameData_stop_step_after_charges hStep))
+      (OpenSameData.of_sameData (sameData_stop_step_after_charges hStep)) nofun
 
 theorem runRefinesOpen_invalid_instruction_after_gas_checks
     {fuel : Nat} {validJumps : Array Word}
@@ -10348,7 +10348,7 @@ theorem runRefinesOpen_selfdestruct_success
       haltOutputAt] using
       (DoneRel.success
         (OpenSameData.of_sameData
-          (selfdestructNext_sameData state recipient rest))
+          (selfdestructNext_sameData state recipient rest)) nofun
         (output := ByteArray.empty) (haltKind := Assembly.HaltKind.selfdestruct))
   have hStepActual :
       EvmYul.EVM.step (fuel + 1) (dynamicGasCostAt state)
@@ -10395,7 +10395,7 @@ theorem runRefinesOpen_return_success
   apply RunRefinesOpen.completed
   · simpa [Nat.add_comm] using hExec
   · exact DoneRel.success
-      (OpenSameData.of_sameData (sameData_return_step_after_charges hStep))
+      (OpenSameData.of_sameData (sameData_return_step_after_charges hStep)) nofun
 
 theorem runRefinesOpen_revert_success
     {fuel : Nat} {validJumps : Array Word}

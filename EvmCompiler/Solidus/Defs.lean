@@ -4,6 +4,13 @@ import EvmCompiler.Yul.InteractionSemantics
 import EvmCompiler.Yul.Installation
 import EvmCompiler.Solidity.RawAstPublic
 import EvmCompiler.Solidity.StackHeadroomEndToEnd
+import EvmCompiler.Solidus.Pinned
+import EvmCompiler.Solidus.Bridge
+import EvmCompiler.Solidus.OpenEvm
+import EvmCompiler.Solidus.Version
+import EvmCompiler.Solidus.SourceRun
+import EvmCompiler.Solidity.PinnedCheck
+import EvmCompiler.Solidity.DeployedImage
 
 /-!
 # Solidus spec vocabulary
@@ -34,15 +41,37 @@ pinned exactly by the `output` field.
 namespace EvmCompiler
 namespace Solidus
 
-/-- The public compilation entry point. Fail-closed: compilation succeeds
-only if the raw-solc pipeline produces an artifact AND the stack-headroom
-certificate for its code image checks. The result is the deployed byte
-image; nothing else about the compiler's internals is exposed. -/
+/-- Compile with the given immutables, and report the context the image was
+compiled against. Fail-closed: it succeeds only if the raw-solc pipeline
+produces an artifact, the stack-headroom certificate for its code checks, and
+the reported context is settled by the input and the image (`ContextPinned`).
+`depth` bounds how deeply objects nest; a child object's image is this same
+function one level down. -/
+def compileAt? : Nat → String → Solidity.RawAst.Selection → Immutables →
+    Option Compiled
+  | 0, _, _, _ => none
+  | depth + 1, rawJson, selection, values => do
+      let compiled ← Solidity.compileImage? rawJson selection values
+      let json ← (Lean.Json.parse rawJson).toOption
+      let selected ←
+        (Solidity.RawAst.decodeSelectedIr json selection).toOption
+      if contextPinned?
+          (fun name => compileAt? depth rawJson
+            { selection with objectSelector := .named name })
+          json selection selected.root values compiled.bytes
+          compiled.context then
+        some compiled
+      else
+        none
+
+/-- Deeper nesting than this is refused. -/
+def maxObjectDepth : Nat := 16
+
+/-- The public compilation entry point: the emitted byte image, with every
+immutable slot blank. -/
 def compile? (rawJson : String) (selection : Solidity.RawAst.Selection) :
-    Option (List UInt8) := do
-  let artifact ← Solidity.RawAst.compileArtifactFromRawSolcIr? rawJson selection
-  let _ ← artifact.stackHeadroomCert?
-  pure artifact.image.bytes
+    Option (List UInt8) :=
+  (compileAt? maxObjectDepth rawJson selection blank).map Compiled.bytes
 
 /- NOTE: the fail-closed *unlinked* entry `compileUnlinked?` — and its two
 public correctness theorems — were DEFERRED from the v1 freeze. They now live
@@ -146,25 +175,17 @@ inductive ObservableDoneRel :
       ExceptionRel failure.exception exception →
       ObservableDoneRel (.error failure) (.error exception)
 
-/-- The source-side initial state: `base` with the compiled image installed
-as the executing contract's code at the frame owner's account, entered with
-an empty variable store. The installed AST slot is existential, and it is
-semantically inert on the public spine: EVM-level calls — including re-entrant
-self-calls — are open-world requests (`callEval` performs no callee check, see
-`EvmCompiler/Yul/InteractionSemantics.lean:122-141`); internal Yul calls
-resolve from the decoded object's function scopes; and code-introspection
-builtins read the code-ERASED projection (`codeBytes`). The existential is a
-modeling artifact of the installation shape, not a semantic degree of freedom.
-Every observable field — the code image, the open world, the machine state,
-and the execution frame — is pinned by `installContractWithCodeImage`
-regardless of the AST choice. -/
-def InstalledSource (bytes : List UInt8) (base : EvmYul.SharedState .Yul)
-    (state : Yul.InteractionSemantics.State) : Prop :=
-  ∃ contract : Yul.AstContract,
-    state = .Ok
-      (Yul.Source.Installation.installContractWithCodeImage contract
-        (Assembly.Bytecode.ofList bytes) base)
-      default
+/-- The source-side initial state: `base` with the compiled image installed as
+the executing contract's code at the frame owner's account, entered with an
+empty variable store. The interpreter's state also has room for a Yul tree of
+that contract. It holds the empty one: the source runs from the decoded object,
+and code introspection reads the bytes. -/
+def installedSource (bytes : List UInt8) (base : EvmYul.SharedState .Yul) :
+    Yul.InteractionSemantics.State :=
+  .Ok
+    (Yul.Source.Installation.installContractWithCodeImage default
+      (Assembly.Bytecode.ofList bytes) base)
+    default
 
 /-- The EVM execution environment of the installed frame: the source frame's
 fields with the compiled image as the active code. -/
@@ -222,6 +243,29 @@ def installedTarget (bytes : List UInt8) (base : EvmYul.SharedState .Yul) :
     pc := EvmYul.UInt256.ofNat 0
     stack := []
     execLength := 0 }
+
+/-- What running `bytes` has to do with a source run, for a gas-charged EVM
+state `initial` that starts where the source does.
+
+The EVM only reaches instructions that `version` has (`RunsOn`).
+
+The other two parts are about one run of the same bytes by the frozen `OpenEvm`, for
+every large enough step count, so the proof cannot use a different run, or a
+special count, for each. The source matches that run whatever outside calls
+reply. The EVM matches it for the replies it got, unless it runs out of gas. -/
+def BytesMatch (version : Yul.SolcValidation.EvmVersion)
+    (source : Yul.InteractionSemantics.Open Yul.InteractionSemantics.State)
+    (bytes : List UInt8) (base : EvmYul.SharedState .Yul)
+    (initial : Assembly.EVMState) : Prop :=
+  let code := Assembly.Bytecode.ofList bytes
+  RunsOn version code initial ∧
+  ∃ enough, ∀ steps, enough ≤ steps →
+    Simulation.Interaction.ForwardRel
+        Yul.FunctionsInteractionPrimitive.Truncated ObservableDoneRel source
+        (OpenEvm.run code steps (installedTarget bytes base)) ∧
+      ∃ replies, Assembly.GasfulBridge.RunRefinesOpenTotal
+        (EvmYul.EVM.X steps (EvmYul.EVM.D_J code (EvmYul.UInt256.ofNat 0)) initial)
+        (OpenEvm.run code steps (installedTarget bytes base)) replies
 
 end Solidus
 end EvmCompiler

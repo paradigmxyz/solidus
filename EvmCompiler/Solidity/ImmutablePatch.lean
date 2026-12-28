@@ -2225,6 +2225,23 @@ private theorem planObjectArtifactFromChildImagesArtifactWith?_context_immutable
   subst artifact
   exact stabilizeObjectCodeBaseArtifact?_context_immutableValues hStabilized
 
+/-- A compiled object's own context resolves every immutable to zero. -/
+theorem Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_context_immutableValues
+    {object : Object} {linkerSymbols : List (Name × Word)}
+    {artifact : VerifiedStackObjectArtifact}
+    (hArtifact : object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
+      linkerSymbols = some artifact) :
+    artifact.computed.context.immutableValues =
+      ImmutableReference.zeroEntries object.loadImmutableNames := by
+  obtain ⟨_childArtifacts, plan, _codeArtifact, _hChildren, hPlan, _hFinish,
+      _hCode, _hChildrenEq, hContextEq, _hChildImages, _hPayloadEq, _hImage⟩ :=
+    Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
+      hArtifact
+  rw [hContextEq]
+  unfold Object.planVerifiedStackObjectArtifactFromChildren? at hPlan
+  exact
+    planObjectArtifactFromChildImagesArtifactWith?_context_immutableValues hPlan
+
 /-- **Deploy-time patching at image level, unconditionally.**  For any
 successful object-artifact compile (the exported pipeline itself) and any
 successful code compile with deploy `values` in the artifact's own context,

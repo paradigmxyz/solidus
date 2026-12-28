@@ -647,7 +647,8 @@ theorem compileArtifactFromRawSolcIr?_raw_source_ordered_context
         artifact.codeArtifact.resolved.toSolcYulOrderedProgram? =
           some artifact.codeArtifact.ordered ∧
         Raw.SourceSemantics.contextForObject context =
-          { objectBuiltins := context } := by
+          { objectBuiltins := context } ∧
+        context = artifact.computed.context := by
   rcases compileArtifactFromRawSolcIr?_decoded hCompile with
     ⟨program, linkerSymbols, hDecode, hLinker, hProgramCompile⟩
   rcases decodeAndElaborateSolcIr?_parts hDecode with
@@ -657,7 +658,7 @@ theorem compileArtifactFromRawSolcIr?_raw_source_ordered_context
       Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
         hProgramCompile with
     ⟨_childArtifacts, plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCodeArtifact, _hArtifactChildren, _hContext, _hChildImages,
+      hCodeArtifact, _hArtifactChildren, hContext, _hChildImages,
       _hPayload, _hImage⟩
   obtain ⟨hResolved, hOrdered, _hLower, _hStack, _pushPlan, _hPlan,
       _hCompact, _hBytes, _hMarker⟩ :=
@@ -668,7 +669,7 @@ theorem compileArtifactFromRawSolcIr?_raw_source_ordered_context
         object := object },
       linkerSymbols, plan.context, hParse, hSelected,
       by simpa using hDecode, hObject, hLinker,
-      hProgramCompile, hCodeArtifact, hResolved, hOrdered, rfl⟩
+      hProgramCompile, hCodeArtifact, hResolved, hOrdered, rfl, hContext.symm⟩
 
 theorem compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
     {rawJson : String} {selection : Selection}

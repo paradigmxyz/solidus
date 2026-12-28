@@ -13,8 +13,7 @@ This file is the public entry point to the proof tower. A reader who trusts
 * the Yul source semantics (`Solidity.RawAst.Raw.SourcePreservation.rawObjectRun`
   over the object decoded from the input JSON),
 * the semantic framework (`Simulation.Interaction`, `Simulation.OpenWorld`,
-  the open assembly interpreter `Assembly.Compact.InteractionSemantics`, and
-  the outcome relations `Assembly.GasfulBridge.RunRefinesOpenTotal` /
+  the gas-free interpreter `Solidus.OpenEvm`, and the outcome relations `Assembly.GasfulBridge.RunRefinesOpenTotal` /
   `Solidus.ObservableDoneRel`), and
 * the vocabulary in `EvmCompiler/Solidus/Defs.lean`
 
@@ -24,30 +23,41 @@ complete claim the compiler makes about its output.
 
 ## What `compile_correct` says
 
-If the fail-closed public entry `Solidus.compile?` produces `bytes` from raw
-solc Standard JSON input, then for ANY gas-charged EVM start state related
+If the fail-closed entry `Solidus.compileAt?` produces code from raw solc
+Standard JSON input and a value for each immutable, then for ANY gas-charged EVM start state related
 (`OpenStateRel` — everything pinned except available gas) to the canonical
-installed state `Solidus.installedTarget bytes baseSource`:
+installed state `Solidus.installedTarget compiled.bytes baseSource`:
 
-1. the input JSON decodes to a source object, and the *decoded* object's
-   independent Yul semantics, run from a source state with `bytes` installed
-   as the executing contract (`InstalledSource`), forward-refines the open
-   bytecode run — with the frozen observable done relation
+1. the *decoded* source object's independent Yul semantics, run from a source
+   state with those bytes installed as the executing contract
+   (`installedSource`), forward-refines a gas-free run of the bytes, whatever
+   outside calls reply, with the frozen observable done relation
    `ObservableDoneRel`: matching halt kinds, equal code-erased world
    (storage, transient storage, balances, nonces, code), equal observable
    machine data, equal output bytes, and forwarded errors (with the
    guarantee that a structural out-of-fuel error cannot be manufactured);
-2. the gas-charged interpreter run at any sufficient structural fuel
-   (`max openFuel (gas + 6)` for the existentially provided `openFuel`)
-   refines that same open run with EVERY escape hatch removed
-   (`RunRefinesOpenTotal`): it completes in refinement, halts in an
+2. the gas-charged interpreter refines that same run with EVERY escape hatch
+   removed (`RunRefinesOpenTotal`): it completes in refinement, halts in an
    exceptional frame the source demanded (provably not out-of-fuel, not
    stack-overflow, not bad-jump-destination), or halts out-of-gas with the
    pinned frame-boundary rollback semantics. Nothing else can happen.
 
+Both hold for every large enough step count (`BytesMatch`). `BytesMatch` also says
+that the EVM only reaches instructions that the input's EVM version has.
+
 `compile_correct_creation` is the same claim for the creation frame: the
 image with a constructor-argument suffix appended, checked against the
 interpreter's own jumpdest scan of the full installed image.
+
+What the object builtins mean in the source is part of the compiler's output,
+`compiled.context`, and the theorem concludes that it is right: `ContextPinned`
+holds it to the input, the immutable values and the emitted bytes. The proof
+chooses nothing there.
+
+`Solidus.compile?` is this entry with every immutable slot blank, which is what
+creation code carries. `deployed_image` covers what a constructor deploys:
+filling the blank slots with some values gives the code compiled with those
+values.
 
 ## Honest caveats (each also documented at its definition)
 
@@ -55,23 +65,14 @@ interpreter's own jumpdest scan of the full installed image.
   exception constructor, so a finished source value pins the halt kind only
   up to that set; the output bytes — which are what distinguishes those
   kinds observably — are pinned exactly (`ObservableDoneRel`).
-* `InstalledSource` leaves the installed contract-AST slot existential, and
-  that slot is semantically inert on the public spine: EVM-level calls
-  (including self-calls) are open-world requests (`callEval` performs no callee
-  check), internal Yul calls resolve from the decoded object's function scopes,
-  and code-introspection builtins read the code-erased projection
-  (`codeBytes`). The existential is a modeling artifact of the installation
-  shape, not a semantic degree of freedom. Every observable field of the
-  initial state is pinned.
 * Exception identity is not claimed for forwarded errors (all non-revert
   EVM exceptions are observationally identical exceptional halts; reverts
   are pinned by their own constructor) — see `ExceptionRel`.
 * A normal source completion is observable as an on-chain STOP: empty
   output, return buffer cleared by the STOP (the source's stale pre-STOP
   buffer scratch is unobservable and excluded from the comparison).
-* The structural fuel of the charged run is existential with the explicit
-  lower bound `gasAvailable + 6`; the `RunRefinesOpenTotal` outcome excludes
-  out-of-fuel, which is precisely the statement that the fuel did not bind.
+* The claim holds for every step count from some point on. The
+  `RunRefinesOpenTotal` outcome excludes out-of-fuel, so the count never binds.
 * For a source execution that diverges at every fuel (for a given calldata),
   the `ForwardRel` truncation arm makes the source-refinement conjunct vacuous:
   the theorem then constrains only crash-safety of the target, not its
@@ -94,123 +95,86 @@ CI, which also rules out proof holes and `native_decide`).
 namespace EvmCompiler
 namespace Solidus
 
-/-- Public correctness theorem for the compiled image. See the module
-docstring for the full reading. -/
-theorem compile_correct
-    {rawJson : String} {selection : Solidity.RawAst.Selection}
-    {bytes : List UInt8}
-    {sourceFuel : Nat}
-    {baseSource : EvmYul.SharedState .Yul}
-    {gasfulInitial : Assembly.EVMState}
-    (hCompile : compile? rawJson selection = some bytes)
-    (hInitial :
-      Assembly.GasfulBridge.OpenStateRel gasfulInitial
-        (installedTarget bytes baseSource)) :
-    ∃ (json : Lean.Json) (selected : Solidity.RawAst.SelectedIr)
-        (context : Solidity.Frontend.ObjectBuiltinContext)
-        (sourceInit : Yul.InteractionSemantics.State)
-        (openFuel : Nat)
-        (transcript : Simulation.Interaction.Transcript),
-      Lean.Json.parse rawJson = .ok json ∧
-        Solidity.RawAst.decodeSelectedIr json selection = .ok selected ∧
-          InstalledSource bytes baseSource sourceInit ∧
-            Simulation.Interaction.ForwardRel
-              Yul.FunctionsInteractionPrimitive.Truncated
-              ObservableDoneRel
-              (Solidity.RawAst.Raw.SourcePreservation.rawObjectRun (sourceFuel + 1)
-                context selected.root sourceInit)
-              (Assembly.Compact.InteractionSemantics.openRunNResult
-                (Assembly.Bytecode.ofList bytes) openFuel
-                (installedTarget bytes baseSource)) ∧
-              Assembly.GasfulBridge.RunRefinesOpenTotal
-                (EvmYul.EVM.X
-                  (max openFuel (gasfulInitial.gasAvailable.toNat + 6))
-                  (EvmYul.EVM.D_J (Assembly.Bytecode.ofList bytes)
-                    (EvmYul.UInt256.ofNat 0))
-                  gasfulInitial)
-                (Assembly.Compact.InteractionSemantics.openRunNResult
-                  (Assembly.Bytecode.ofList bytes)
-                  (max openFuel (gasfulInitial.gasAvailable.toNat + 6))
-                  (installedTarget bytes baseSource))
-                transcript := by
-  obtain ⟨artifact, cert, hArtifact, hCert, hBytes⟩ := compile?_parts hCompile
-  subst hBytes
-  rw [installedTarget_eq artifact baseSource] at hInitial
-  obtain ⟨json, selected, context, structuredFuel, transcript,
-      hJson, hSelected, _hAccepted, hForward, hTotal⟩ :=
-    Solidity.RawAst.optimizedRawSolcIrToGasfulRawBytecodeTotal
-      (sourceFuel := sourceFuel) (baseSource := baseSource)
-      hArtifact hCert hInitial
-  rw [← installedTarget_eq artifact baseSource] at hForward hTotal
-  exact ⟨json, selected, context,
-    Yul.EndToEnd.installedSourceState artifact baseSource, _, transcript,
-    hJson, hSelected, installedSource_witness artifact baseSource,
-    hForward.mono fun sourceDone targetDone hDone =>
-      Solidity.Raw.SourcePreservation.RawSourceBytecodePrefixDoneRel.observable
-        hDone,
-    hTotal⟩
-
 /-- Public correctness theorem for the creation frame: the compiled image
 with a constructor-argument suffix appended, against the interpreter's own
 jumpdest scan of the full installed image. -/
 theorem compile_correct_creation
     {rawJson : String} {selection : Solidity.RawAst.Selection}
-    {bytes : List UInt8}
-    {sourceFuel : Nat}
-    {baseSource : EvmYul.SharedState .Yul}
+    {json : Lean.Json} {selected : Solidity.RawAst.SelectedIr}
+    {depth : Nat} {values : Immutables} {compiled : Compiled}
+    {sourceFuel : Nat} {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (suffix : List UInt8)
-    (hCompile : compile? rawJson selection = some bytes)
+    (hJson : Lean.Json.parse rawJson = .ok json)
+    (hSelected : Solidity.RawAst.decodeSelectedIr json selection = .ok selected)
+    (hCompile :
+      compileAt? (depth + 1) rawJson selection values = some compiled)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
-        (installedTarget (bytes ++ suffix) baseSource)) :
-    ∃ (json : Lean.Json) (selected : Solidity.RawAst.SelectedIr)
-        (context : Solidity.Frontend.ObjectBuiltinContext)
-        (sourceInit : Yul.InteractionSemantics.State)
-        (openFuel : Nat)
-        (transcript : Simulation.Interaction.Transcript),
-      Lean.Json.parse rawJson = .ok json ∧
-        Solidity.RawAst.decodeSelectedIr json selection = .ok selected ∧
-          InstalledSource (bytes ++ suffix) baseSource sourceInit ∧
-            Simulation.Interaction.ForwardRel
-              Yul.FunctionsInteractionPrimitive.Truncated
-              ObservableDoneRel
-              (Solidity.RawAst.Raw.SourcePreservation.rawObjectRun (sourceFuel + 1)
-                context selected.root sourceInit)
-              (Assembly.Compact.InteractionSemantics.openRunNResult
-                (Assembly.Bytecode.ofList (bytes ++ suffix)) openFuel
-                (installedTarget (bytes ++ suffix) baseSource)) ∧
-              Assembly.GasfulBridge.RunRefinesOpenTotal
-                (EvmYul.EVM.X
-                  (max openFuel (gasfulInitial.gasAvailable.toNat + 6))
-                  (EvmYul.EVM.D_J
-                    (Assembly.Bytecode.ofList (bytes ++ suffix))
-                    (EvmYul.UInt256.ofNat 0))
-                  gasfulInitial)
-                (Assembly.Compact.InteractionSemantics.openRunNResult
-                  (Assembly.Bytecode.ofList (bytes ++ suffix))
-                  (max openFuel (gasfulInitial.gasAvailable.toNat + 6))
-                  (installedTarget (bytes ++ suffix) baseSource))
-                transcript := by
-  obtain ⟨artifact, cert, hArtifact, hCert, hBytes⟩ := compile?_parts hCompile
-  subst hBytes
-  rw [installedTarget_eqWithCodeSuffix artifact suffix baseSource] at hInitial
-  obtain ⟨json, selected, context, structuredFuel, transcript,
-      hJson, hSelected, _hAccepted, hForward, hTotal⟩ :=
-    Solidity.RawAst.optimizedRawSolcIrToGasfulRawBytecodeTotalWithCodeSuffix
-      (sourceFuel := sourceFuel) (baseSource := baseSource)
-      suffix hArtifact hCert hInitial
-  rw [← installedTarget_eqWithCodeSuffix artifact suffix baseSource]
-    at hForward hTotal
-  exact ⟨json, selected, context,
-    Yul.EndToEnd.installedSourceStateWithCodeSuffix artifact suffix baseSource,
-    _, transcript,
-    hJson, hSelected,
-    installedSource_witnessWithCodeSuffix artifact suffix baseSource,
-    hForward.mono fun sourceDone targetDone hDone =>
-      Solidity.Raw.SourcePreservation.RawSourceBytecodePrefixDoneRel.observable
-        hDone,
-    hTotal⟩
+        (installedTarget (compiled.bytes ++ suffix) baseSource)) :
+    ContextPinned
+        (fun name => compileAt? depth rawJson
+          { selection with objectSelector := .named name })
+        json selection selected.root values compiled.bytes compiled.context ∧
+      BytesMatch selected.evmVersion
+        (Solidity.RawAst.Raw.SourcePreservation.rawObjectRun (sourceFuel + 1)
+          compiled.context selected.root
+          (installedSource (compiled.bytes ++ suffix) baseSource))
+        (compiled.bytes ++ suffix) baseSource gasfulInitial := by
+  obtain ⟨hImage, pinnedJson, pinnedSelected, hPinnedJson, hPinnedSelected,
+      hPinned⟩ := compileAt?_parts hCompile
+  obtain rfl : pinnedJson = json :=
+    Except.ok.inj (hPinnedJson.symm.trans hJson)
+  obtain rfl : pinnedSelected = selected :=
+    Except.ok.inj (hPinnedSelected.symm.trans hSelected)
+  obtain ⟨artifact, cert, source, hCert, hHas, hBytes, hContext⟩ :=
+    compileImage?_context hImage
+  refine ⟨hPinned, ?_⟩
+  rw [hContext]
+  rw [hBytes] at hInitial ⊢
+  exact Solidity.RawAst.bytesMatch suffix source hJson hSelected hCert hHas hInitial
+
+/-- Public correctness theorem for the compiled image. See the module
+docstring for the full reading. -/
+theorem compile_correct
+    {rawJson : String} {selection : Solidity.RawAst.Selection}
+    {json : Lean.Json} {selected : Solidity.RawAst.SelectedIr}
+    {depth : Nat} {values : Immutables} {compiled : Compiled}
+    {sourceFuel : Nat} {baseSource : EvmYul.SharedState .Yul}
+    {gasfulInitial : Assembly.EVMState}
+    (hJson : Lean.Json.parse rawJson = .ok json)
+    (hSelected : Solidity.RawAst.decodeSelectedIr json selection = .ok selected)
+    (hCompile :
+      compileAt? (depth + 1) rawJson selection values = some compiled)
+    (hInitial :
+      Assembly.GasfulBridge.OpenStateRel gasfulInitial
+        (installedTarget compiled.bytes baseSource)) :
+    ContextPinned
+        (fun name => compileAt? depth rawJson
+          { selection with objectSelector := .named name })
+        json selection selected.root values compiled.bytes compiled.context ∧
+      BytesMatch selected.evmVersion
+        (Solidity.RawAst.Raw.SourcePreservation.rawObjectRun (sourceFuel + 1)
+          compiled.context selected.root
+          (installedSource compiled.bytes baseSource))
+        compiled.bytes baseSource gasfulInitial := by
+  simpa using compile_correct_creation (sourceFuel := sourceFuel) [] hJson hSelected
+    hCompile (by simpa using hInitial)
+
+/-- What a constructor deploys. Filling the slots of the blank image with some
+values gives the image compiled with those values, so `compile_correct` for that
+image covers the deployed code. The compiler can refuse some values, though not
+the `probe` ones; for a refused value this says nothing. -/
+theorem deployed_image
+    {rawJson : String} {selection : Solidity.RawAst.Selection}
+    {depth : Nat}
+    {values : Immutables}
+    {empty filled : Compiled}
+    (hEmpty : compileAt? (depth + 1) rawJson selection blank = some empty)
+    (hFilled : compileAt? (depth + 1) rawJson selection values = some filled) :
+    filled.bytes = fillSlots values empty :=
+  Solidity.compileImage?_fill (compileAt?_parts hEmpty).1
+    (compileAt?_parts hFilled).1
 
 /-!
 ## Unlinked-library public surface (DEFERRED — see `CorrectnessUnlinked.lean`)

@@ -1,5 +1,5 @@
 import EvmCompiler.TypedCfg.InteractionSettlesCap
-import EvmCompiler.Solidus.OpenRunContainment
+import EvmCompiler.Solidus.SourceRun
 
 /-!
 # The `RunSettles` bridge core (Step A / item 3b, session-22 lever)
@@ -27,8 +27,8 @@ unconditional:
   leaf reached at fuel `m` persists verbatim at every fuel `n ≥ m` (a
   `.done (.error …)` is absorbing under `bind`).
 
-Combined with the frozen determinism lemma
-`Solidus.OpenRunContainment.executes_unique` (an interaction reaches a unique
+Combined with the determinism lemma
+`executes_unique` (an interaction reaches a unique
 terminal outcome along one fixed transcript), these give
 `RunSettles.of_cover`: if every branch of the `budget`-run is covered by a
 within-budget `.stopped` or `.error` along the same transcript, the `budget`-run
@@ -46,6 +46,23 @@ namespace InteractionSemantics
 namespace Program
 
 open Simulation (Interaction)
+
+/-- Along one fixed transcript, an interaction reaches one outcome. -/
+theorem executes_unique
+    {Error : Type} {Result : Type}
+    {interaction : Interaction Error Result}
+    {transcript : Interaction.Transcript}
+    {outcome₁ outcome₂ : Except Error Result}
+    (h₁ : Interaction.Executes interaction transcript outcome₁)
+    (h₂ : Interaction.Executes interaction transcript outcome₂) :
+    outcome₁ = outcome₂ := by
+  induction h₁ generalizing outcome₂ with
+  | done outcome =>
+      cases h₂ with
+      | done => rfl
+  | request answer tail ih =>
+      cases h₂ with
+      | request answer tail₂ => exact ih tail₂
 
 /--
 **A `.stopped` leaf persists upward in fuel (additive form).**  If the
@@ -186,10 +203,10 @@ theorem RunSettles.of_cover
   rcases hCover transcript result hExec with
     ⟨m, remaining, outcome, hle, hStopped⟩ | ⟨m, err, hle, hError⟩
   · obtain ⟨remaining', hBudget⟩ := executes_stopped_of_le hle hStopped
-    rw [Solidus.OpenRunContainment.executes_unique hExec hBudget]
+    rw [executes_unique hExec hBudget]
     simp
   · have hBudget := executes_error_of_le hle hError
-    rw [Solidus.OpenRunContainment.executes_unique hExec hBudget]
+    rw [executes_unique hExec hBudget]
     simp
 
 end Program

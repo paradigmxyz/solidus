@@ -17,16 +17,13 @@ frontend boundary.
 related initial states. No source completion premise is required. -/
 theorem optimizedSolcYulToRawBytecodeOfRelatedInitial
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
     {functionsState : Functions.InteractionSemantics.State}
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : FunctionsInteractionRelation.TargetDomainWithin
@@ -62,16 +59,13 @@ theorem optimizedSolcYulToRawBytecodeOfRelatedInitial
 
 theorem optimizedSolcYulToRawBytecodeTerminalOfRelatedInitial
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
     {functionsState : Functions.InteractionSemantics.State}
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : FunctionsInteractionRelation.TargetDomainWithin
@@ -113,16 +107,13 @@ branch, including runtime errors. Structural interpreter `OutOfFuel` remains
 excluded and cannot be introduced by the compiler-computed target budgets. -/
 theorem optimizedSolcYulToRawBytecodeFinishedOfRelatedInitial
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
     {functionsState : Functions.InteractionSemantics.State}
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : FunctionsInteractionRelation.TargetDomainWithin
@@ -166,7 +157,7 @@ def installedSourceState
     (artifact : Solidity.Frontend.VerifiedStackObjectArtifact)
     (base : EvmYul.SharedState .Yul) : Yul.InteractionSemantics.State :=
   FunctionsInteractionRelation.ScopedStateRel.installedSourceState
-    artifact.codeArtifact.ordered.program.contract
+    default
     (Assembly.Bytecode.ofList artifact.image.bytes) base
 
 def initialFunctionsState
@@ -175,7 +166,7 @@ def initialFunctionsState
     Functions.InteractionSemantics.State :=
   FunctionsInteractionRelation.ScopedStateRel.initialTarget
     (FunctionsInteractionRelation.ScopedStateRel.installedSourceShared
-      artifact.codeArtifact.ordered.program.contract
+      default
       (Assembly.Bytecode.ofList artifact.image.bytes) base)
 
 def initialExpressionsState
@@ -190,14 +181,11 @@ finite ordered open-world prefix, including divergence approximants, from the
 canonical installed initial state. -/
 theorem optimizedSolcYulToRawBytecode
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact) :
+      object.Assembled artifact) :
     ∃ structuredFuel,
       Assembly.Accepted artifact.codeArtifact.compiled.certified.target ∧
         Simulation.Interaction.ForwardRel
@@ -232,14 +220,11 @@ theorem optimizedSolcYulToRawBytecode
 prefix theorem to a full open-world relation. -/
 theorem optimizedSolcYulToRawBytecodeFinished
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hFinished : Simulation.Interaction.AllDone
       FunctionsInteractionProgram.SourceFinished
       (InteractionSemantics.exec (sourceFuel + 1)
@@ -280,14 +265,11 @@ theorem optimizedSolcYulToRawBytecodeFinished
 source branch to halt. -/
 theorem optimizedSolcYulToRawBytecodeTerminal
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hTerminal : Simulation.Interaction.AllDone
       FunctionsInteractionProgram.SourceTerminal
       (InteractionSemantics.exec (sourceFuel + 1)
@@ -327,14 +309,11 @@ theorem optimizedSolcYulToRawBytecodeTerminal
 relation and fuel formula. -/
 theorem optimizedSolcYulToRawBytecodeFinishedLegacy
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hFinished : Simulation.Interaction.AllDone
       FunctionsInteractionProgram.SourceFinished
       (InteractionSemantics.exec (sourceFuel + 1)
@@ -389,7 +368,7 @@ def installedSourceStateWithCodeSuffix
     (suffix : List UInt8)
     (base : EvmYul.SharedState .Yul) : Yul.InteractionSemantics.State :=
   FunctionsInteractionRelation.ScopedStateRel.installedSourceState
-    artifact.codeArtifact.ordered.program.contract
+    default
     (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix)) base
 
 def initialFunctionsStateWithCodeSuffix
@@ -399,7 +378,7 @@ def initialFunctionsStateWithCodeSuffix
     Functions.InteractionSemantics.State :=
   FunctionsInteractionRelation.ScopedStateRel.initialTarget
     (FunctionsInteractionRelation.ScopedStateRel.installedSourceShared
-      artifact.codeArtifact.ordered.program.contract
+      default
       (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix)) base)
 
 def initialExpressionsStateWithCodeSuffix
@@ -415,15 +394,12 @@ preserves every finite ordered open-world prefix from the canonical installed
 initial state whose code image carries an appended caller-owned suffix. -/
 theorem optimizedSolcYulToRawBytecodeWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact) :
+      object.Assembled artifact) :
     ∃ structuredFuel,
       Assembly.Accepted artifact.codeArtifact.compiled.certified.target ∧
         Simulation.Interaction.ForwardRel
@@ -461,15 +437,12 @@ theorem optimizedSolcYulToRawBytecodeWithCodeSuffix
 `optimizedSolcYulToRawBytecodeWithCodeSuffix`. -/
 theorem optimizedSolcYulToRawBytecodeFinishedWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hFinished : Simulation.Interaction.AllDone
       FunctionsInteractionProgram.SourceFinished
       (InteractionSemantics.exec (sourceFuel + 1)
@@ -511,15 +484,12 @@ theorem optimizedSolcYulToRawBytecodeFinishedWithCodeSuffix
 every source branch to halt. -/
 theorem optimizedSolcYulToRawBytecodeTerminalWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hTerminal : Simulation.Interaction.AllDone
       FunctionsInteractionProgram.SourceTerminal
       (InteractionSemantics.exec (sourceFuel + 1)

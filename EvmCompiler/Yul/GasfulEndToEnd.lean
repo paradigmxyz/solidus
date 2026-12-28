@@ -40,16 +40,13 @@ that resolves those observations and accounts for out-of-gas and external
 CALL/CREATE boundaries. -/
 theorem optimizedSolcYulToGasfulRawBytecodeOfOpenRunBridge
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel gasFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     {transcript : Simulation.Interaction.Transcript}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hGasful :
       ∀ structuredFuel,
         Assembly.GasfulBridge.RunRefinesOpen
@@ -126,13 +123,10 @@ compact layout and one-step preservation derive all reachable block,
 branch-midpoint, and sentinel control points from the verified artifact. -/
 theorem verifiedArtifact_frameCodeInvariant_of_layout
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {gasfulInitial : Assembly.EVMState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hLayout :
       Assembly.GasfulBridge.FrameLayoutInvariant
         artifact.codeArtifact.compact.program
@@ -147,19 +141,13 @@ theorem verifiedArtifact_frameCodeInvariant_of_layout
         (Assembly.Bytecode.ofList artifact.image.bytes)
         (EvmYul.UInt256.ofNat 0))
       gasfulInitial := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCode, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Solidity.Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
   have hValid : artifact.codeArtifact.compact.program.Valid :=
     (Assembly.Compact.compile?_valid hCompact).wellFormed.1
-  obtain ⟨plan, hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_sentinelImage
-      hObject
+  obtain ⟨payload, hImage⟩ := hObject.sentinelImage
   have hSentinel : Assembly.Compact.decodeAt
       (Assembly.Bytecode.ofList artifact.image.bytes)
       (Assembly.Compact.Program.codeByteLength
@@ -169,21 +157,17 @@ theorem verifiedArtifact_frameCodeInvariant_of_layout
     simpa [Solidity.Frontend.Object.verifiedCodeSentinel,
       List.append_assoc] using
       (Assembly.GasfulBridge.compact_compile_sentinel_decodeAt
-        hCompact plan.payload)
+        hCompact payload)
   exact Assembly.GasfulBridge.frameCodeInvariant_of_layout hValid
-    (Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_decodingCorrect
-      hObject)
+    (hObject.decodingCorrect)
     hSentinel hLayout
 
 theorem verifiedArtifact_frameLayoutInvariant_of_artifactFrameInvariant
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {gasfulInitial : Assembly.EVMState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hFrame :
       Assembly.GasfulBridge.ArtifactFrameInvariant
         artifact.codeArtifact.compact
@@ -199,11 +183,7 @@ theorem verifiedArtifact_frameLayoutInvariant_of_artifactFrameInvariant
         (Assembly.Bytecode.ofList artifact.image.bytes)
         (EvmYul.UInt256.ofNat 0))
       gasfulInitial := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCode, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Solidity.Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
@@ -212,14 +192,11 @@ theorem verifiedArtifact_frameLayoutInvariant_of_artifactFrameInvariant
 
 theorem verifiedArtifact_initialArtifactFramePoint
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
         { (initialExpressionsState artifact baseSource).evm with
@@ -228,11 +205,7 @@ theorem verifiedArtifact_initialArtifactFramePoint
       artifact.codeArtifact.compact
       (Assembly.Bytecode.ofList artifact.image.bytes)
       gasfulInitial := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCode, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Solidity.Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
@@ -255,12 +228,9 @@ theorem verifiedArtifact_initialArtifactFramePoint
 
 theorem verifiedArtifact_frameStepInvariant_of_ordinaryBoundary
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     {validJumps : Array Assembly.Word}
     (hOrdinary :
       Assembly.GasfulBridge.ArtifactOrdinaryBoundaryStepInvariant
@@ -271,17 +241,11 @@ theorem verifiedArtifact_frameStepInvariant_of_ordinaryBoundary
       artifact.codeArtifact.compact
       (Assembly.Bytecode.ofList artifact.image.bytes)
       validJumps := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCode, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Solidity.Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
-  obtain ⟨plan, hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_sentinelImage
-      hObject
+  obtain ⟨payload, hImage⟩ := hObject.sentinelImage
   have hSentinel : Assembly.Compact.decodeAt
       (Assembly.Bytecode.ofList artifact.image.bytes)
       (Assembly.Compact.Program.codeByteLength
@@ -291,22 +255,18 @@ theorem verifiedArtifact_frameStepInvariant_of_ordinaryBoundary
     simpa [Solidity.Frontend.Object.verifiedCodeSentinel,
       List.append_assoc] using
       (Assembly.GasfulBridge.compact_compile_sentinel_decodeAt
-        hCompact plan.payload)
+        hCompact payload)
   intro current next stepFuel hPoint hPrefix hStep hContinues
   exact (Assembly.GasfulBridge.artifactFrameStepInvariant_of_ordinaryBoundary
     (validJumps := validJumps) hCompact
-    (Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_decodingCorrect
-      hObject)
+    (hObject.decodingCorrect)
     hSentinel hOrdinary) hPoint hPrefix hStep hContinues
 
 theorem verifiedArtifact_ordinaryBoundaryInvariant_of_remainingPrim
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     {validJumps : Array Assembly.Word}
     (hRemaining :
       Assembly.GasfulBridge.ArtifactRemainingPrimBoundaryStepInvariant
@@ -317,57 +277,41 @@ theorem verifiedArtifact_ordinaryBoundaryInvariant_of_remainingPrim
       artifact.codeArtifact.compact
       (Assembly.Bytecode.ofList artifact.image.bytes)
       validJumps := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCode, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Solidity.Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
   exact Assembly.GasfulBridge.artifactOrdinaryBoundaryStepInvariant_of_remainingPrim
     hCompact
-    (Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_decodingCorrect
-      hObject)
+    (hObject.decodingCorrect)
     hRemaining
 
 theorem verifiedArtifact_ordinaryBoundaryInvariant
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (validJumps : Array Assembly.Word) :
     Assembly.GasfulBridge.ArtifactOrdinaryBoundaryStepInvariant
       artifact.codeArtifact.compact
       (Assembly.Bytecode.ofList artifact.image.bytes)
       validJumps := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCode, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Solidity.Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
   exact Assembly.GasfulBridge.artifactOrdinaryBoundaryStepInvariant_of_compile
     hCompact
-    (Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_decodingCorrect
-      hObject)
+    (hObject.decodingCorrect)
 
 theorem optimizedSolcYulToGasfulRawBytecodeOfRecursiveFrameBridge
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
         { (initialExpressionsState artifact baseSource).evm with
@@ -481,14 +425,11 @@ suffix-tolerant decoding and sentinel facts.
 
 theorem verifiedArtifact_frameCodeInvariant_of_layoutWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {gasfulInitial : Assembly.EVMState}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hLayout :
       Assembly.GasfulBridge.FrameLayoutInvariant
         artifact.codeArtifact.compact.program
@@ -503,19 +444,13 @@ theorem verifiedArtifact_frameCodeInvariant_of_layoutWithCodeSuffix
         (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
         (EvmYul.UInt256.ofNat 0))
       gasfulInitial := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCode, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Solidity.Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
   have hValid : artifact.codeArtifact.compact.program.Valid :=
     (Assembly.Compact.compile?_valid hCompact).wellFormed.1
-  obtain ⟨plan, hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_sentinelImage
-      hObject
+  obtain ⟨payload, hImage⟩ := hObject.sentinelImage
   have hSentinel : Assembly.Compact.decodeAt
       (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
       (Assembly.Compact.Program.codeByteLength
@@ -525,22 +460,18 @@ theorem verifiedArtifact_frameCodeInvariant_of_layoutWithCodeSuffix
     simpa [Solidity.Frontend.Object.verifiedCodeSentinel,
       List.append_assoc] using
       (Assembly.GasfulBridge.compact_compile_sentinel_decodeAt
-        hCompact (plan.payload ++ suffix))
+        hCompact (payload ++ suffix))
   exact Assembly.GasfulBridge.frameCodeInvariant_of_layout hValid
-    (Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_decodingCorrect_withCodeSuffix
-      hObject suffix)
+    (hObject.decodingCorrect_withCodeSuffix suffix)
     hSentinel hLayout
 
 theorem verifiedArtifact_frameLayoutInvariant_of_artifactFrameInvariantWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {gasfulInitial : Assembly.EVMState}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hFrame :
       Assembly.GasfulBridge.ArtifactFrameInvariant
         artifact.codeArtifact.compact
@@ -556,11 +487,7 @@ theorem verifiedArtifact_frameLayoutInvariant_of_artifactFrameInvariantWithCodeS
         (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
         (EvmYul.UInt256.ofNat 0))
       gasfulInitial := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCode, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Solidity.Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
@@ -569,15 +496,12 @@ theorem verifiedArtifact_frameLayoutInvariant_of_artifactFrameInvariantWithCodeS
 
 theorem verifiedArtifact_initialArtifactFramePointWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
         { (initialExpressionsStateWithCodeSuffix
@@ -587,11 +511,7 @@ theorem verifiedArtifact_initialArtifactFramePointWithCodeSuffix
       artifact.codeArtifact.compact
       (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
       gasfulInitial := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCode, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Solidity.Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
@@ -616,13 +536,10 @@ theorem verifiedArtifact_initialArtifactFramePointWithCodeSuffix
 
 theorem verifiedArtifact_frameStepInvariant_of_ordinaryBoundaryWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     {validJumps : Array Assembly.Word}
     (hOrdinary :
       Assembly.GasfulBridge.ArtifactOrdinaryBoundaryStepInvariant
@@ -633,17 +550,11 @@ theorem verifiedArtifact_frameStepInvariant_of_ordinaryBoundaryWithCodeSuffix
       artifact.codeArtifact.compact
       (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
       validJumps := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCode, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Solidity.Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
-  obtain ⟨plan, hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_sentinelImage
-      hObject
+  obtain ⟨payload, hImage⟩ := hObject.sentinelImage
   have hSentinel : Assembly.Compact.decodeAt
       (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
       (Assembly.Compact.Program.codeByteLength
@@ -653,40 +564,31 @@ theorem verifiedArtifact_frameStepInvariant_of_ordinaryBoundaryWithCodeSuffix
     simpa [Solidity.Frontend.Object.verifiedCodeSentinel,
       List.append_assoc] using
       (Assembly.GasfulBridge.compact_compile_sentinel_decodeAt
-        hCompact (plan.payload ++ suffix))
+        hCompact (payload ++ suffix))
   intro current next stepFuel hPoint hPrefix hStep hContinues
   exact (Assembly.GasfulBridge.artifactFrameStepInvariant_of_ordinaryBoundary
     (validJumps := validJumps) hCompact
-    (Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_decodingCorrect_withCodeSuffix
-      hObject suffix)
+    (hObject.decodingCorrect_withCodeSuffix suffix)
     hSentinel hOrdinary) hPoint hPrefix hStep hContinues
 
 theorem verifiedArtifact_ordinaryBoundaryInvariantWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (validJumps : Array Assembly.Word) :
     Assembly.GasfulBridge.ArtifactOrdinaryBoundaryStepInvariant
       artifact.codeArtifact.compact
       (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
       validJumps := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCode, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStack, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Solidity.Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
   exact Assembly.GasfulBridge.artifactOrdinaryBoundaryStepInvariant_of_compile
     hCompact
-    (Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_decodingCorrect_withCodeSuffix
-      hObject suffix)
+    (hObject.decodingCorrect_withCodeSuffix suffix)
 
 /-- Suffix-tolerant recursive frame-bridge endpoint. The concrete gasful run
 starts at EvmYul's real creation-frame entry
@@ -695,16 +597,13 @@ absorbed by `RunRefinesOpen.badJumpDestination`, and covered-path jump targets
 come from the compact layout inside the checked image. -/
 theorem optimizedSolcYulToGasfulRawBytecodeOfRecursiveFrameBridgeWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
         { (initialExpressionsStateWithCodeSuffix
@@ -836,15 +735,12 @@ charged run and the bridged open run are taken at fuel
 fuel-exhaustion outcome impossible. -/
 theorem optimizedSolcYulToGasfulRawBytecodeGasBounded
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
         { (initialExpressionsState artifact baseSource).evm with
@@ -960,15 +856,12 @@ theorem optimizedSolcYulToGasfulRawBytecodeGasBounded
 pinned to the EVM's frame-boundary out-of-gas semantics. -/
 theorem optimizedSolcYulToGasfulRawBytecodeGasBoundedCommittal
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
         { (initialExpressionsState artifact baseSource).evm with
@@ -1039,15 +932,12 @@ compiler-computed budget, and the gasful bridge at the gas-derived fuel is
 escape-free with no per-execution hypothesis. -/
 theorem optimizedSolcYulToGasfulRawBytecodeFinishedGasBounded
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
         { (initialExpressionsState artifact baseSource).evm with
@@ -1123,15 +1013,12 @@ theorem optimizedSolcYulToGasfulRawBytecodeFinishedGasBounded
 /-- Gas-bounded endpoint for source trees whose every branch halts. -/
 theorem optimizedSolcYulToGasfulRawBytecodeTerminalGasBounded
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
         { (initialExpressionsState artifact baseSource).evm with

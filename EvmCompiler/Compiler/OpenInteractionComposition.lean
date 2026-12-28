@@ -4411,16 +4411,13 @@ exact checked object image. Child objects and data remain compiler-owned
 payload bytes behind the root sentinel. -/
 theorem compiledVerifiedStackObjectToRawBytecodeForward
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
     {functionsState : Functions.InteractionSemantics.State}
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : Yul.FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : Yul.FunctionsInteractionRelation.TargetDomainWithin
@@ -4460,13 +4457,10 @@ theorem compiledVerifiedStackObjectToRawBytecodeForward
                     artifact.codeArtifact.compiled.cfg))
               { expressionsState.evm with
                 pc := EvmYul.UInt256.ofNat 0 }) := by
-  obtain ⟨_children, plan, _codeArtifact, _hChildren, _hPlan, _hFinish, hCode,
-      _hArtifactChildren, _hContext, _hChildImages, _hPayload, hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, hImage⟩ := id hObject
   have hResult :=
     compiledVerifiedStackCodeToRawBytecodeForward
-      (sourceFuel := sourceFuel) (payload := plan.payload)
+      (sourceFuel := sourceFuel) (payload := artifact.computed.payload)
       hCode hYulInitial hYulDomain hStackInitial
   simpa [hImage] using hResult
 
@@ -4474,16 +4468,13 @@ theorem compiledVerifiedStackObjectToRawBytecodeForward
 behind the artifact-level outcome relation. -/
 theorem compiledVerifiedStackObjectToRawBytecodeForwardPublic
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
     {functionsState : Functions.InteractionSemantics.State}
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : Yul.FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : Yul.FunctionsInteractionRelation.TargetDomainWithin
@@ -4860,16 +4851,13 @@ objects and payload layout are computed by the frontend artifact, while the
 root code proof remains the adjacent checked stack-code theorem above. -/
 theorem compiledVerifiedStackObjectToRawBytecode
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
     {functionsState : Functions.InteractionSemantics.State}
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : Yul.FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : Yul.FunctionsInteractionRelation.TargetDomainWithin
@@ -4912,13 +4900,10 @@ theorem compiledVerifiedStackObjectToRawBytecode
                     artifact.codeArtifact.compiled.cfg))
               { expressionsState.evm with
                 pc := EvmYul.UInt256.ofNat 0 }) := by
-  obtain ⟨_children, plan, _codeArtifact, _hChildren, _hPlan, _hFinish, hCode,
-      _hArtifactChildren, _hContext, _hChildImages, _hPayload, hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, hImage⟩ := id hObject
   have hResult :=
     compiledVerifiedStackCodeToRawBytecode
-      (suffix := plan.payload) hCode hYulInitial hYulDomain hStackInitial
+      (suffix := artifact.computed.payload) hCode hYulInitial hYulDomain hStackInitial
       hTerminal
   simpa [hImage] using hResult
 
@@ -4927,16 +4912,13 @@ branches through the exact root image, including its invalid code/data
 sentinel and computed payload. -/
 theorem compiledVerifiedStackObjectToRawBytecodeFinished
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
     {functionsState : Functions.InteractionSemantics.State}
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : Yul.FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : Yul.FunctionsInteractionRelation.TargetDomainWithin
@@ -4979,13 +4961,10 @@ theorem compiledVerifiedStackObjectToRawBytecodeFinished
                     artifact.codeArtifact.compiled.cfg))
               { expressionsState.evm with
                 pc := EvmYul.UInt256.ofNat 0 }) := by
-  obtain ⟨_children, plan, _codeArtifact, _hChildren, _hPlan, _hFinish, hCode,
-      _hArtifactChildren, _hContext, _hChildImages, _hPayload, hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, hImage⟩ := id hObject
   have hResult :=
     compiledVerifiedStackCodeToRawBytecodeFinished
-      (payload := plan.payload) hCode hYulInitial hYulDomain hStackInitial
+      (payload := artifact.computed.payload) hCode hYulInitial hYulDomain hStackInitial
       hFinished
   simpa [hImage] using hResult
 
@@ -4993,16 +4972,13 @@ theorem compiledVerifiedStackObjectToRawBytecodeFinished
 discharged behind `VerifiedStackObjectDoneRel`. -/
 theorem compiledVerifiedStackObjectToRawBytecodePublic
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
     {functionsState : Functions.InteractionSemantics.State}
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : Yul.FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : Yul.FunctionsInteractionRelation.TargetDomainWithin
@@ -5047,16 +5023,13 @@ theorem compiledVerifiedStackObjectToRawBytecodePublic
 evidence remains hidden behind `VerifiedStackObjectDoneRel`. -/
 theorem compiledVerifiedStackObjectToRawBytecodeFinishedPublic
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
     {functionsState : Functions.InteractionSemantics.State}
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : Yul.FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : Yul.FunctionsInteractionRelation.TargetDomainWithin
@@ -5103,7 +5076,7 @@ Suffix-tolerant object corollaries.
 Creation frames execute `image ++ constructorArgs`: the caller appends
 ABI-encoded constructor arguments after the checked object image. The generic
 cores above are already parametric in an arbitrary trailing payload, so these
-corollaries simply instantiate them with `plan.payload ++ suffix` and rewrite
+corollaries simply instantiate them with `artifact.computed.payload ++ suffix` and rewrite
 the checked image equation. The exact-image theorems are the `suffix := []`
 instances.
 -/
@@ -5113,8 +5086,6 @@ the finite-prefix relation holds against the checked image with any appended
 caller-owned byte suffix. -/
 theorem compiledVerifiedStackObjectToRawBytecodeForwardWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
@@ -5122,8 +5093,7 @@ theorem compiledVerifiedStackObjectToRawBytecodeForwardWithCodeSuffix
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : Yul.FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : Yul.FunctionsInteractionRelation.TargetDomainWithin
@@ -5163,13 +5133,10 @@ theorem compiledVerifiedStackObjectToRawBytecodeForwardWithCodeSuffix
                     artifact.codeArtifact.compiled.cfg))
               { expressionsState.evm with
                 pc := EvmYul.UInt256.ofNat 0 }) := by
-  obtain ⟨_children, plan, _codeArtifact, _hChildren, _hPlan, _hFinish, hCode,
-      _hArtifactChildren, _hContext, _hChildImages, _hPayload, hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, hImage⟩ := id hObject
   have hResult :=
     compiledVerifiedStackCodeToRawBytecodeForward
-      (sourceFuel := sourceFuel) (payload := plan.payload ++ suffix)
+      (sourceFuel := sourceFuel) (payload := artifact.computed.payload ++ suffix)
       hCode hYulInitial hYulDomain hStackInitial
   simpa [hImage, List.append_assoc] using hResult
 
@@ -5177,8 +5144,6 @@ theorem compiledVerifiedStackObjectToRawBytecodeForwardWithCodeSuffix
 `compiledVerifiedStackObjectToRawBytecodeForwardPublic`. -/
 theorem compiledVerifiedStackObjectToRawBytecodeForwardPublicWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
@@ -5186,8 +5151,7 @@ theorem compiledVerifiedStackObjectToRawBytecodeForwardPublicWithCodeSuffix
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : Yul.FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : Yul.FunctionsInteractionRelation.TargetDomainWithin
@@ -5229,8 +5193,6 @@ theorem compiledVerifiedStackObjectToRawBytecodeForwardPublicWithCodeSuffix
 (terminal source runs). -/
 theorem compiledVerifiedStackObjectToRawBytecodePublicWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
@@ -5238,8 +5200,7 @@ theorem compiledVerifiedStackObjectToRawBytecodePublicWithCodeSuffix
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : Yul.FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : Yul.FunctionsInteractionRelation.TargetDomainWithin
@@ -5273,13 +5234,10 @@ theorem compiledVerifiedStackObjectToRawBytecodePublicWithCodeSuffix
                   artifact.codeArtifact.compiled.cfg))
             { expressionsState.evm with
               pc := EvmYul.UInt256.ofNat 0 }) := by
-  obtain ⟨_children, plan, _codeArtifact, _hChildren, _hPlan, _hFinish, hCode,
-      _hArtifactChildren, _hContext, _hChildImages, _hPayload, hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, hImage⟩ := id hObject
   have hResult :=
     compiledVerifiedStackCodeToRawBytecode
-      (suffix := plan.payload ++ suffix) hCode hYulInitial hYulDomain
+      (suffix := artifact.computed.payload ++ suffix) hCode hYulInitial hYulDomain
       hStackInitial hTerminal
   obtain ⟨structuredFuel, hAccepted, generated, hRel⟩ := hResult
   refine ⟨structuredFuel, hAccepted, ?_⟩
@@ -5313,8 +5271,6 @@ theorem compiledVerifiedStackObjectToRawBytecodePublicWithCodeSuffix
 `compiledVerifiedStackObjectToRawBytecodeFinishedPublic`. -/
 theorem compiledVerifiedStackObjectToRawBytecodeFinishedPublicWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {source : Yul.InteractionSemantics.State}
@@ -5322,8 +5278,7 @@ theorem compiledVerifiedStackObjectToRawBytecodeFinishedPublicWithCodeSuffix
     {expressionsState : Expressions.InteractionSemantics.RunState}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hYulInitial : Yul.FunctionsInteractionRelation.ScopedStateRel
       [] source functionsState)
     (hYulDomain : Yul.FunctionsInteractionRelation.TargetDomainWithin
@@ -5357,13 +5312,10 @@ theorem compiledVerifiedStackObjectToRawBytecodeFinishedPublicWithCodeSuffix
                   artifact.codeArtifact.compiled.cfg))
             { expressionsState.evm with
               pc := EvmYul.UInt256.ofNat 0 }) := by
-  obtain ⟨_children, plan, _codeArtifact, _hChildren, _hPlan, _hFinish, hCode,
-      _hArtifactChildren, _hContext, _hChildImages, _hPayload, hImage⟩ :=
-    Solidity.Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCode, hImage⟩ := id hObject
   have hResult :=
     compiledVerifiedStackCodeToRawBytecodeFinished
-      (payload := plan.payload ++ suffix) hCode hYulInitial hYulDomain
+      (payload := artifact.computed.payload ++ suffix) hCode hYulInitial hYulDomain
       hStackInitial hFinished
   obtain ⟨structuredFuel, hAccepted, generated, hRel⟩ := hResult
   refine ⟨structuredFuel, hAccepted, ?_⟩
