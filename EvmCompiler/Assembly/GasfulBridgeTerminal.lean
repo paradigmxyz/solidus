@@ -77,7 +77,7 @@ theorem runRefinesOpen_stop_success_rel
   have hFinal := hCanonical.trans (stopState_openStateRel hRel).openData
   apply RunRefinesOpen.completed
   · simpa [Nat.add_comm] using hExec
-  · exact DoneRel.success hFinal
+  · exact DoneRel.success hFinal nofun
 
 theorem OpenSameData.hReturn_eq
     {left right : EVMState} (hRel : OpenSameData left right) :
@@ -273,7 +273,7 @@ theorem runRefinesOpen_return_success_rel
             output := gasfulFinal.toMachineState.H_return })) := by
     simpa [Nat.add_comm, openReturnHaltHere, hOutput.symm] using hExec
   rw [x_return_success_after_charges hPrefix hReturn hStep]
-  exact RunRefinesOpen.completed hExec' (DoneRel.success hFinal)
+  exact RunRefinesOpen.completed hExec' (DoneRel.success hFinal nofun)
 
 theorem runRefinesOpen_revert_success_rel
     {fuel : Nat} {validJumps : Array Word}
@@ -645,7 +645,7 @@ theorem runRefinesOpen_selfdestruct_success_rel
     apply RunRefinesOpen.completed hExec
     simpa [xPostStepExceptResult, xPostStepResult, hDecodedOp,
       haltOutputAt] using
-      (DoneRel.success hFinal.openData
+      (DoneRel.success hFinal.openData nofun
         (output := ByteArray.empty) (haltKind := HaltKind.selfdestruct))
   have hStepActual :
       EvmYul.EVM.step (fuel + 1) (dynamicGasCostAt state)

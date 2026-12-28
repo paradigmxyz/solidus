@@ -1,318 +1,79 @@
 import EvmCompiler.Solidity.RawAstEndToEnd
 import EvmCompiler.Yul.GasfulCrown
+import EvmCompiler.Compiler.SolidusObservable
+import EvmCompiler.Solidity.OpenEvmAgrees
+import EvmCompiler.Solidity.SolidusInstall
+import EvmCompiler.Solidity.RunsOnVersion
 
 /-!
-# Raw-solc gasful crown (escape-free bridge)
+# The source matches the emitted bytes
 
-Lifts the escape-free `RunRefinesOpenTotal` crown from the object level
-(`Yul.EndToEnd.optimizedSolcYulToGasfulRawBytecodeTotal`) to the raw solc
-Standard JSON entry point. The premises are exactly those of the existing
-raw gasful theorem `optimizedRawSolcIrToGasfulRawBytecode` plus a
-stack-headroom certificate for the compiled artifact; the conclusion keeps
-the same existential structure and finite-prefix `ForwardRel` at the plain
-budget fuel, and upgrades the final conjunct to
-`Assembly.GasfulBridge.RunRefinesOpenTotal` at the gas-derived fuel
-`max budget (gasAvailable + 6)`:
+`evm_refines` runs the EVM on the image, followed by any constructor arguments,
+and rules out the three endings that would be the compiler's fault: out of fuel
+(the fuel exceeds the gas), stack overflow (the stack-headroom certificate) and a
+bad jump destination (the EVM's own scan of the image).
 
-* `outOfFuel` is removed by the gas-derived structural fuel bound
-  (`Assembly.GasfulFuelBound.x_ne_outOfFuel_of_gas_lt_fuel`);
-* `stackOverflow` is removed by the validated stack-headroom certificate
-  (`VerifiedStackObjectArtifact.x_ne_stackOverflow`);
-* `badJumpDestination` is removed by the jumpdest-scan membership theorem
-  (`VerifiedStackObjectArtifact.x_ne_badJumpDestination`) against the
-  interpreter's own scan of the installed image.
-
-Both the exact runtime image and the creation image with an appended
-constructor-argument suffix are covered.
+`bytesMatch` joins it with the source side, about one run of the frozen
+interpreter `Solidus.OpenEvm`.
 -/
 
 namespace EvmCompiler
 namespace Solidity
 namespace RawAst
 
-/-- Raw-solc crown endpoint: for a checked raw-solc compilation whose
-artifact carries a stack-headroom certificate, the charged run at the
-gas-derived fuel refines the open run with NO escape constructor. Every
-outcome is a related terminal leaf, a collapsed exceptional frame in step
-with the open run (with the fuel/stack/jump labels excluded on the charged
-side), or the committal out-of-gas halt with pinned frame-boundary rollback
-semantics. -/
-theorem optimizedRawSolcIrToGasfulRawBytecodeTotal
-    {rawJson : String} {selection : Selection}
-    {artifact : Frontend.Program.Artifact}
-    {cert : Assembly.StackHeadroom.Cert}
-    {sourceFuel : Nat}
-    {baseSource : EvmYul.SharedState .Yul}
-    {gasfulInitial : Assembly.EVMState}
-    (hCompile :
-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
-    (hCert : artifact.stackHeadroomCert? = some cert)
-    (hInitial :
-      Assembly.GasfulBridge.OpenStateRel gasfulInitial
-        { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
-          pc := EvmYul.UInt256.ofNat 0 }) :
-    ∃ (json : Lean.Json) (selected : SelectedIr)
-        (context : Frontend.ObjectBuiltinContext)
-        (structuredFuel : Nat)
-        (transcript : Simulation.Interaction.Transcript),
-      Lean.Json.parse rawJson = .ok json ∧
-        decodeSelectedIr json selection = .ok selected ∧
-          Assembly.Accepted
-            artifact.codeArtifact.compiled.certified.target ∧
-            Simulation.Interaction.ForwardRel
-              Yul.FunctionsInteractionPrimitive.Truncated
-              (Raw.SourcePreservation.RawSourceBytecodePrefixDoneRel artifact)
-              (Raw.SourcePreservation.rawObjectRun (sourceFuel + 1)
-                context selected.root
-                (Yul.EndToEnd.installedSourceState artifact baseSource))
-              (Assembly.Compact.InteractionSemantics.openRunNResult
-                (Assembly.Bytecode.ofList artifact.image.bytes)
-                (2 *
-                  ((Structured.InteractionStaticCost.blockBudget
-                      artifact.codeArtifact.compiled.expressions.toStructured
-                      structuredFuel
-                      artifact.codeArtifact.compiled.expressions.toStructured.body +
-                        1) *
-                    TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-                      artifact.codeArtifact.compiled.cfg))
-                { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
-                  pc := EvmYul.UInt256.ofNat 0 }) ∧
-            Assembly.GasfulBridge.RunRefinesOpenTotal
-              (EvmYul.EVM.X
-                (max
-                  (2 *
-                    ((Structured.InteractionStaticCost.blockBudget
-                        artifact.codeArtifact.compiled.expressions.toStructured
-                        structuredFuel
-                        artifact.codeArtifact.compiled.expressions.toStructured.body +
-                          1) *
-                      TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-                        artifact.codeArtifact.compiled.cfg))
-                  (gasfulInitial.gasAvailable.toNat + 6))
-                (EvmYul.EVM.D_J
-                  (Assembly.Bytecode.ofList artifact.image.bytes)
-                  (EvmYul.UInt256.ofNat 0))
-                gasfulInitial)
-              (Assembly.Compact.InteractionSemantics.openRunNResult
-                (Assembly.Bytecode.ofList artifact.image.bytes)
-                (max
-                  (2 *
-                    ((Structured.InteractionStaticCost.blockBudget
-                        artifact.codeArtifact.compiled.expressions.toStructured
-                        structuredFuel
-                        artifact.codeArtifact.compiled.expressions.toStructured.body +
-                          1) *
-                      TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-                        artifact.codeArtifact.compiled.cfg))
-                  (gasfulInitial.gasAvailable.toNat + 6))
-                { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
-                  pc := EvmYul.UInt256.ofNat 0 })
-              transcript := by
-  rcases optimizedRawSolcIrToRawBytecode
-      (sourceFuel := sourceFuel) (baseSource := baseSource) hCompile with
-    ⟨json, selected, context, structuredFuel,
-      hParse, hSelected, hAccepted, hForward⟩
-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
-    ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
-  have hInitialPoint :=
-    Yul.EndToEnd.verifiedArtifact_initialArtifactFramePoint
-      hProgramCompile hInitial
-  have hOrdinary :
-      Assembly.GasfulBridge.ArtifactOrdinaryBoundaryStepInvariant
-        artifact.codeArtifact.compact
-        (Assembly.Bytecode.ofList artifact.image.bytes)
-        (EvmYul.EVM.D_J
-          (Assembly.Bytecode.ofList artifact.image.bytes)
-          (EvmYul.UInt256.ofNat 0)) :=
-    Yul.EndToEnd.verifiedArtifact_ordinaryBoundaryInvariant
-      hProgramCompile
-      (EvmYul.EVM.D_J
-        (Assembly.Bytecode.ofList artifact.image.bytes)
-        (EvmYul.UInt256.ofNat 0))
-  have hStepInvariant :
-      Assembly.GasfulBridge.ArtifactFrameStepInvariant
-        artifact.codeArtifact.compact
-        (Assembly.Bytecode.ofList artifact.image.bytes)
-        (EvmYul.EVM.D_J
-          (Assembly.Bytecode.ofList artifact.image.bytes)
-          (EvmYul.UInt256.ofNat 0)) := by
-    intro current next stepFuel hPoint hPrefix hStep hContinues
-    exact
-      (Yul.EndToEnd.verifiedArtifact_frameStepInvariant_of_ordinaryBoundary
-        (validJumps := EvmYul.EVM.D_J
-          (Assembly.Bytecode.ofList artifact.image.bytes)
-          (EvmYul.UInt256.ofNat 0)) hProgramCompile hOrdinary)
-        hPoint hPrefix hStep hContinues
-  have hFrame :=
-    Assembly.GasfulBridge.artifactFrameInvariant_of_step
-      hInitialPoint hStepInvariant
-  have hLayout :=
-    Yul.EndToEnd.verifiedArtifact_frameLayoutInvariant_of_artifactFrameInvariant
-      hProgramCompile hFrame
-  have hFrameCode :=
-    Yul.EndToEnd.verifiedArtifact_frameCodeInvariant_of_layout
-      hProgramCompile hLayout
-  obtain ⟨transcript, hGasful⟩ :=
-    Assembly.GasfulBridge.runRefinesOpen_recursive hFrameCode
-      (max
-        (2 *
-          ((Structured.InteractionStaticCost.blockBudget
-              artifact.codeArtifact.compiled.expressions.toStructured
-              structuredFuel
-              artifact.codeArtifact.compiled.expressions.toStructured.body + 1) *
-            TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-              artifact.codeArtifact.compiled.cfg))
-        (gasfulInitial.gasAvailable.toNat + 6))
-      Assembly.GasfulBridge.FrameReachable.initial hInitial
-  have hCodeEq := Yul.EndToEnd.verifiedArtifact_initial_code_eq hInitial
-  have hPcEq := Yul.EndToEnd.verifiedArtifact_initial_pc_eq hInitial
-  have hStackEq := Yul.EndToEnd.verifiedArtifact_initial_stack_eq hInitial
-  exact
-    ⟨json, selected, context, structuredFuel, transcript,
-      hParse, hSelected, hAccepted, hForward,
-      Assembly.GasfulBridge.runRefinesOpenTotal_of_ne hGasful
-        (Assembly.GasfulFuelBound.x_ne_outOfFuel_of_gas_lt_fuel _ _ _
-          (Nat.le_max_right _ _))
-        (Frontend.VerifiedStackObjectArtifact.x_ne_stackOverflow
-          hProgramCompile hCert hCodeEq hPcEq hStackEq _)
-        (Frontend.VerifiedStackObjectArtifact.x_ne_badJumpDestination
-          hProgramCompile hCodeEq hPcEq _)⟩
-
-/-- Suffix-tolerant raw-solc crown endpoint (creation frames): no escape
-constructor over the installed creation image `image.bytes ++ suffix`,
-against the interpreter's own jumpdest scan of that full image. -/
-theorem optimizedRawSolcIrToGasfulRawBytecodeTotalWithCodeSuffix
-    {rawJson : String} {selection : Selection}
-    {artifact : Frontend.Program.Artifact}
-    {cert : Assembly.StackHeadroom.Cert}
-    {sourceFuel : Nat}
-    {baseSource : EvmYul.SharedState .Yul}
-    {gasfulInitial : Assembly.EVMState}
+/-- The EVM only ever stands on an instruction of the compiled program, or on
+the `INVALID` after it. -/
+theorem frame_layout
+    {object : Frontend.Object} {artifact : Frontend.Program.Artifact}
+    {baseSource : EvmYul.SharedState .Yul} {gasfulInitial : Assembly.EVMState}
     (suffix : List UInt8)
-    (hCompile :
-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
-    (hCert : artifact.stackHeadroomCert? = some cert)
-    (hInitial :
-      Assembly.GasfulBridge.OpenStateRel gasfulInitial
-        { (Yul.EndToEnd.initialExpressionsStateWithCodeSuffix
-            artifact suffix baseSource).evm with
+    (hObject : object.Assembled artifact)
+    (hInitial : Assembly.GasfulBridge.OpenStateRel gasfulInitial
+      { (Yul.EndToEnd.initialExpressionsStateWithCodeSuffix artifact suffix baseSource).evm with
           pc := EvmYul.UInt256.ofNat 0 }) :
-    ∃ (json : Lean.Json) (selected : SelectedIr)
-        (context : Frontend.ObjectBuiltinContext)
-        (structuredFuel : Nat)
-        (transcript : Simulation.Interaction.Transcript),
-      Lean.Json.parse rawJson = .ok json ∧
-        decodeSelectedIr json selection = .ok selected ∧
-          Assembly.Accepted
-            artifact.codeArtifact.compiled.certified.target ∧
-            Simulation.Interaction.ForwardRel
-              Yul.FunctionsInteractionPrimitive.Truncated
-              (Raw.SourcePreservation.RawSourceBytecodePrefixDoneRel artifact)
-              (Raw.SourcePreservation.rawObjectRun (sourceFuel + 1)
-                context selected.root
-                (Yul.EndToEnd.installedSourceStateWithCodeSuffix
-                  artifact suffix baseSource))
-              (Assembly.Compact.InteractionSemantics.openRunNResult
-                (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
-                (2 *
-                  ((Structured.InteractionStaticCost.blockBudget
-                      artifact.codeArtifact.compiled.expressions.toStructured
-                      structuredFuel
-                      artifact.codeArtifact.compiled.expressions.toStructured.body +
-                        1) *
-                    TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-                      artifact.codeArtifact.compiled.cfg))
-                { (Yul.EndToEnd.initialExpressionsStateWithCodeSuffix
-                    artifact suffix baseSource).evm with
-                  pc := EvmYul.UInt256.ofNat 0 }) ∧
-            Assembly.GasfulBridge.RunRefinesOpenTotal
-              (EvmYul.EVM.X
-                (max
-                  (2 *
-                    ((Structured.InteractionStaticCost.blockBudget
-                        artifact.codeArtifact.compiled.expressions.toStructured
-                        structuredFuel
-                        artifact.codeArtifact.compiled.expressions.toStructured.body +
-                          1) *
-                      TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-                        artifact.codeArtifact.compiled.cfg))
-                  (gasfulInitial.gasAvailable.toNat + 6))
-                (EvmYul.EVM.D_J
-                  (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
-                  (EvmYul.UInt256.ofNat 0))
-                gasfulInitial)
-              (Assembly.Compact.InteractionSemantics.openRunNResult
-                (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
-                (max
-                  (2 *
-                    ((Structured.InteractionStaticCost.blockBudget
-                        artifact.codeArtifact.compiled.expressions.toStructured
-                        structuredFuel
-                        artifact.codeArtifact.compiled.expressions.toStructured.body +
-                          1) *
-                      TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-                        artifact.codeArtifact.compiled.cfg))
-                  (gasfulInitial.gasAvailable.toNat + 6))
-                { (Yul.EndToEnd.initialExpressionsStateWithCodeSuffix
-                    artifact suffix baseSource).evm with
-                  pc := EvmYul.UInt256.ofNat 0 })
-              transcript := by
-  rcases optimizedRawSolcIrToRawBytecodeWithCodeSuffix
-      (sourceFuel := sourceFuel) (baseSource := baseSource) suffix
-      hCompile with
-    ⟨json, selected, context, structuredFuel,
-      hParse, hSelected, hAccepted, hForward⟩
-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
-    ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
-  have hInitialPoint :=
-    Yul.EndToEnd.verifiedArtifact_initialArtifactFramePointWithCodeSuffix
-      suffix hProgramCompile hInitial
-  have hOrdinary :
-      Assembly.GasfulBridge.ArtifactOrdinaryBoundaryStepInvariant
-        artifact.codeArtifact.compact
-        (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
-        (EvmYul.EVM.D_J
-          (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
-          (EvmYul.UInt256.ofNat 0)) :=
-    Yul.EndToEnd.verifiedArtifact_ordinaryBoundaryInvariantWithCodeSuffix
-      suffix hProgramCompile
-      (EvmYul.EVM.D_J
-        (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
-        (EvmYul.UInt256.ofNat 0))
-  have hStepInvariant :
-      Assembly.GasfulBridge.ArtifactFrameStepInvariant
-        artifact.codeArtifact.compact
-        (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
-        (EvmYul.EVM.D_J
-          (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
-          (EvmYul.UInt256.ofNat 0)) := by
-    intro current next stepFuel hPoint hPrefix hStep hContinues
-    exact
+    Assembly.GasfulBridge.FrameLayoutInvariant artifact.codeArtifact.compact.program
+      (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
+      (EvmYul.EVM.D_J (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
+        (EvmYul.UInt256.ofNat 0)) gasfulInitial :=
+  Yul.EndToEnd.verifiedArtifact_frameLayoutInvariant_of_artifactFrameInvariantWithCodeSuffix
+    suffix hObject
+    (Assembly.GasfulBridge.artifactFrameInvariant_of_step
+      (Yul.EndToEnd.verifiedArtifact_initialArtifactFramePointWithCodeSuffix
+        suffix hObject hInitial)
       (Yul.EndToEnd.verifiedArtifact_frameStepInvariant_of_ordinaryBoundaryWithCodeSuffix
-        (validJumps := EvmYul.EVM.D_J
-          (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
-          (EvmYul.UInt256.ofNat 0)) suffix hProgramCompile hOrdinary)
-        hPoint hPrefix hStep hContinues
-  have hFrame :=
-    Assembly.GasfulBridge.artifactFrameInvariant_of_step
-      hInitialPoint hStepInvariant
-  have hLayout :=
-    Yul.EndToEnd.verifiedArtifact_frameLayoutInvariant_of_artifactFrameInvariantWithCodeSuffix
-      suffix hProgramCompile hFrame
+        suffix hObject
+        (Yul.EndToEnd.verifiedArtifact_ordinaryBoundaryInvariantWithCodeSuffix
+          suffix hObject
+          (EvmYul.EVM.D_J (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
+            (EvmYul.UInt256.ofNat 0)))))
+
+theorem evm_refines
+    {object : Frontend.Object} {artifact : Frontend.Program.Artifact}
+    {cert : Assembly.StackHeadroom.Cert}
+    {baseSource : EvmYul.SharedState .Yul} {gasfulInitial : Assembly.EVMState}
+    (suffix : List UInt8)
+    (hProgramCompile : object.Assembled artifact)
+    (hCert : artifact.stackHeadroomCert? = some cert)
+    (hInitial : Assembly.GasfulBridge.OpenStateRel gasfulInitial
+      { (Yul.EndToEnd.initialExpressionsStateWithCodeSuffix artifact suffix baseSource).evm with
+          pc := EvmYul.UInt256.ofNat 0 })
+    (fuel : Nat) (hFuel : gasfulInitial.gasAvailable.toNat + 6 ≤ fuel) :
+    ∃ transcript, Assembly.GasfulBridge.RunRefinesOpenTotal
+      (EvmYul.EVM.X fuel
+        (EvmYul.EVM.D_J (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
+          (EvmYul.UInt256.ofNat 0)) gasfulInitial)
+      (Assembly.Compact.InteractionSemantics.openRunNResult
+        (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix)) fuel
+        { (Yul.EndToEnd.initialExpressionsStateWithCodeSuffix artifact suffix baseSource).evm with
+          pc := EvmYul.UInt256.ofNat 0 })
+      transcript := by
+  have hLayout := frame_layout suffix hProgramCompile hInitial
   have hFrameCode :=
     Yul.EndToEnd.verifiedArtifact_frameCodeInvariant_of_layoutWithCodeSuffix
       suffix hProgramCompile hLayout
   obtain ⟨transcript, hGasful⟩ :=
     Assembly.GasfulBridge.runRefinesOpen_recursive hFrameCode
-      (max
-        (2 *
-          ((Structured.InteractionStaticCost.blockBudget
-              artifact.codeArtifact.compiled.expressions.toStructured
-              structuredFuel
-              artifact.codeArtifact.compiled.expressions.toStructured.body + 1) *
-            TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
-              artifact.codeArtifact.compiled.cfg))
-        (gasfulInitial.gasAvailable.toNat + 6))
+      fuel
       Assembly.GasfulBridge.FrameReachable.initial hInitial
   have hCodeEq :=
     Yul.EndToEnd.verifiedArtifact_initial_code_eqWithCodeSuffix suffix hInitial
@@ -320,16 +81,78 @@ theorem optimizedRawSolcIrToGasfulRawBytecodeTotalWithCodeSuffix
     Yul.EndToEnd.verifiedArtifact_initial_pc_eqWithCodeSuffix suffix hInitial
   have hStackEq :=
     Yul.EndToEnd.verifiedArtifact_initial_stack_eqWithCodeSuffix suffix hInitial
-  exact
-    ⟨json, selected, context, structuredFuel, transcript,
-      hParse, hSelected, hAccepted, hForward,
+  exact ⟨transcript,
       Assembly.GasfulBridge.runRefinesOpenTotal_of_ne hGasful
-        (Assembly.GasfulFuelBound.x_ne_outOfFuel_of_gas_lt_fuel _ _ _
-          (Nat.le_max_right _ _))
+        (Assembly.GasfulFuelBound.x_ne_outOfFuel_of_gas_lt_fuel _ _ _ hFuel)
         (Frontend.VerifiedStackObjectArtifact.x_ne_stackOverflow_withCodeSuffix
-          suffix hProgramCompile hCert hCodeEq hPcEq hStackEq _)
+          suffix
+          hProgramCompile hCert hCodeEq hPcEq hStackEq _)
         (Frontend.VerifiedStackObjectArtifact.x_ne_badJumpDestination_withCodeSuffix
-          suffix hProgramCompile hCodeEq hPcEq _)⟩
+          suffix
+          hProgramCompile hCodeEq hPcEq _)⟩
+
+/-- The EVM only reaches instructions that the input's version has. -/
+theorem runs_on
+    {object : Frontend.Object} {artifact : Frontend.Program.Artifact}
+    {version : Yul.SolcValidation.EvmVersion}
+    {baseSource : EvmYul.SharedState .Yul} {gasfulInitial : Assembly.EVMState}
+    (suffix : List UInt8)
+    (hObject : object.Assembled artifact)
+    (hHas : programHas version artifact.codeArtifact.compact.program = true)
+    (hInitial : Assembly.GasfulBridge.OpenStateRel gasfulInitial
+      { (Yul.EndToEnd.initialExpressionsStateWithCodeSuffix artifact suffix baseSource).evm with
+          pc := EvmYul.UInt256.ofNat 0 }) :
+    Solidus.RunsOn version
+      (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix)) gasfulInitial := by
+  refine Solidus.runsOn_of_layout hHas (hObject.decodingCorrect_withCodeSuffix suffix) ?_
+    (frame_layout suffix hObject hInitial)
+  obtain ⟨hCode, _⟩ := id hObject
+  obtain ⟨_, _, _, _, _, _, hCompact, _, _⟩ :=
+    Frontend.Object.compileVerifiedStackCodeArtifactIn?_parts hCode
+  obtain ⟨payload, hImage⟩ := hObject.sentinelImage
+  rw [hImage]
+  simpa [Frontend.Object.verifiedCodeSentinel, List.append_assoc] using
+    Assembly.GasfulBridge.compact_compile_sentinel_decodeAt hCompact (payload ++ suffix)
+
+/-- The source matches the emitted bytes for every large enough step count. -/
+theorem bytesMatch
+    {rawJson : String} {selection : Selection} {json : Lean.Json}
+    {selected : SelectedIr} {artifact : Frontend.Program.Artifact}
+    {cert : Assembly.StackHeadroom.Cert} {sourceFuel : Nat}
+    {baseSource : EvmYul.SharedState .Yul} {gasfulInitial : Assembly.EVMState}
+    (suffix : List UInt8)
+    (ctx : Raw.SourcePreservation.ArtifactRawSourceContext rawJson selection artifact)
+    (hJson : Lean.Json.parse rawJson = .ok json)
+    (hSelected : decodeSelectedIr json selection = .ok selected)
+    (hCert : artifact.stackHeadroomCert? = some cert)
+    (hHas : programHas ctx.selected.evmVersion
+      artifact.codeArtifact.compact.program = true)
+    (hInitial : Assembly.GasfulBridge.OpenStateRel gasfulInitial
+      (Solidus.installedTarget (artifact.image.bytes ++ suffix) baseSource)) :
+    Solidus.BytesMatch selected.evmVersion
+      (Raw.SourcePreservation.rawObjectRun (sourceFuel + 1)
+        artifact.computed.context selected.root
+        (Yul.EndToEnd.installedSourceStateWithCodeSuffix artifact suffix baseSource))
+      (artifact.image.bytes ++ suffix) baseSource gasfulInitial := by
+  obtain rfl : ctx.json = json := Except.ok.inj (ctx.parse.symm.trans hJson)
+  obtain rfl : ctx.selected = selected :=
+    Except.ok.inj (ctx.selected_ok.symm.trans hSelected)
+  obtain ⟨structuredFuel, _, hForward⟩ :=
+    Raw.SourcePreservation.rawSourceInstalledPreservedToRawBytecodeWithCodeSuffix
+      (rawFuel := sourceFuel) (baseSource := baseSource) suffix ctx
+  rw [ctx.context_eq, ← Solidus.installedTarget_eqWithCodeSuffix artifact suffix baseSource,
+    Solidus.OpenEvm.run_eq] at hForward
+  rw [Solidus.installedTarget_eqWithCodeSuffix artifact suffix baseSource] at hInitial
+  refine ⟨runs_on suffix ctx.assembled hHas hInitial, max _ (gasfulInitial.gasAvailable.toNat + 6), fun steps hSteps =>
+    ⟨Solidus.OpenEvm.forward_more
+        (hForward.mono fun _ _ hDone =>
+          Solidity.Raw.SourcePreservation.RawSourceBytecodePrefixDoneRel.observable hDone)
+        (le_trans (Nat.le_max_left _ _) hSteps), ?_⟩⟩
+  obtain ⟨replies, hTotal⟩ := evm_refines suffix ctx.assembled hCert hInitial
+    steps (le_trans (Nat.le_max_right _ _) hSteps)
+  rw [← Solidus.installedTarget_eqWithCodeSuffix artifact suffix baseSource,
+    Solidus.OpenEvm.run_eq] at hTotal
+  exact ⟨replies, hTotal⟩
 
 end RawAst
 end Solidity

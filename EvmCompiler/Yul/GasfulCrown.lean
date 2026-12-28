@@ -240,16 +240,13 @@ collapsed exceptional frame in step with the open run, or the committal
 out-of-gas halt with pinned frame-boundary rollback semantics. -/
 theorem optimizedSolcYulToGasfulRawBytecodeTotal
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {cert : Assembly.StackHeadroom.Cert}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hCert : artifact.stackHeadroomCert? = some cert)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
@@ -327,16 +324,13 @@ finite-prefix `ForwardRel` upgrades to a full open-world `Rel`, and the
 gasful bridge at the gas-derived fuel has no escape constructor. -/
 theorem optimizedSolcYulToGasfulRawBytecodeFinishedTotal
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {cert : Assembly.StackHeadroom.Cert}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hCert : artifact.stackHeadroomCert? = some cert)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
@@ -418,16 +412,13 @@ theorem optimizedSolcYulToGasfulRawBytecodeFinishedTotal
 /-- Crown endpoint for source trees whose every branch halts. -/
 theorem optimizedSolcYulToGasfulRawBytecodeTerminalTotal
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {cert : Assembly.StackHeadroom.Cert}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hCert : artifact.stackHeadroomCert? = some cert)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
@@ -507,16 +498,13 @@ theorem optimizedSolcYulToGasfulRawBytecodeTerminalTotal
 gas-derived fuel bound. -/
 theorem optimizedSolcYulToGasfulRawBytecodeGasBoundedWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {sourceFuel : Nat}
     {baseSource : EvmYul.SharedState .Yul}
     {gasfulInitial : Assembly.EVMState}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial
         { (initialExpressionsStateWithCodeSuffix
@@ -638,8 +626,6 @@ over the installed creation image `image.bytes ++ suffix`, against the
 interpreter's own jumpdest scan of that full image. -/
 theorem optimizedSolcYulToGasfulRawBytecodeTotalWithCodeSuffix
     {object : Solidity.Frontend.Object}
-    {linkerSymbols : List
-      (Solidity.Frontend.Name × Solidity.Frontend.Word)}
     {artifact : Solidity.Frontend.VerifiedStackObjectArtifact}
     {cert : Assembly.StackHeadroom.Cert}
     {sourceFuel : Nat}
@@ -647,8 +633,7 @@ theorem optimizedSolcYulToGasfulRawBytecodeTotalWithCodeSuffix
     {gasfulInitial : Assembly.EVMState}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hCert : artifact.stackHeadroomCert? = some cert)
     (hInitial :
       Assembly.GasfulBridge.OpenStateRel gasfulInitial

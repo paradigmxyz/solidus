@@ -134,7 +134,7 @@ theorem compile_correct_unlinked
   obtain ⟨structuredFuel, transcript, hAccepted, hForward, hTotal⟩ :=
     Yul.EndToEnd.optimizedSolcYulToGasfulRawBytecodeTotal
       (sourceFuel := sourceFuel) (baseSource := baseSource)
-      hInnerWith hCert hInitial
+      (Solidity.Frontend.Object.assembled_of_compile hInnerWith) hCert hInitial
   exact ⟨artifact, structuredFuel, transcript, rfl, hAccepted, hForward, hTotal⟩
 
 /-- Link-time bridge for the unlinked pipeline: patching real library

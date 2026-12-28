@@ -14462,8 +14462,8 @@ structure ArtifactRawSourceContext
     selected.root.elaborate? selected.evmVersion = .ok program.object
   linker :
     decodeLinkerSymbols? rawJson selection = some linkerSymbols
-  compile :
-    program.compileArtifactWithLinkerSymbols? linkerSymbols = some artifact
+  assembled :
+    program.object.Assembled artifact
   codeArtifact :
     program.object.compileVerifiedStackCodeArtifactIn? context =
       some artifact.codeArtifact
@@ -14476,6 +14476,8 @@ structure ArtifactRawSourceContext
   sourceContext :
     Raw.SourceSemantics.contextForObject context =
       { objectBuiltins := context }
+  context_eq :
+    context = artifact.computed.context
 
 namespace ArtifactRawSourceContext
 
@@ -14488,7 +14490,7 @@ theorem nonempty_of_compile
   rcases compileArtifactFromRawSolcIr?_raw_source_ordered_context hCompile with
     ⟨json, selected, program, linkerSymbols, context,
       hParse, hSelected, hDecode, hRawElab, hLinker, hProgramCompile,
-      hCodeArtifact, hResolved, hOrdered, hSourceContext⟩
+      hCodeArtifact, hResolved, hOrdered, hSourceContext, hSymbols⟩
   exact ⟨
     { json := json
       selected := selected
@@ -14500,11 +14502,12 @@ theorem nonempty_of_compile
       decode := hDecode
       raw_elaborates := hRawElab
       linker := hLinker
-      compile := hProgramCompile
+      assembled := Frontend.Object.assembled_of_compile hProgramCompile
       codeArtifact := hCodeArtifact
       resolved := hResolved
       ordered := hOrdered
-      sourceContext := hSourceContext }⟩
+      sourceContext := hSourceContext
+      context_eq := hSymbols }⟩
 
 theorem code_elaborates
     {rawJson : String} {selection : Selection}
@@ -15038,11 +15041,10 @@ theorem rawSourceEquivalentToRawBytecode
   rcases
       Yul.EndToEnd.optimizedSolcYulToRawBytecode
         (object := hSource.program.object)
-        (linkerSymbols := hSource.linkerSymbols)
         (artifact := artifact)
         (sourceFuel := orderedFuel)
         (baseSource := baseSource)
-        hSource.compile with
+        hSource.assembled with
     ⟨structuredFuel, hAccepted, hOrderedBytecode⟩
   have hRawOrderedForward :
       Simulation.Interaction.ForwardRel
@@ -15093,11 +15095,10 @@ theorem rawSourcePreservedToRawBytecode
   rcases
       Yul.EndToEnd.optimizedSolcYulToRawBytecode
         (object := hSource.program.object)
-        (linkerSymbols := hSource.linkerSymbols)
         (artifact := artifact)
         (sourceFuel := orderedFuel)
         (baseSource := baseSource)
-        hSource.compile with
+        hSource.assembled with
     ⟨structuredFuel, hAccepted, hOrderedBytecode⟩
   refine ⟨structuredFuel, hAccepted, ?_⟩
   exact
@@ -15174,7 +15175,7 @@ theorem rawSourceCodeInstalledPreservedToRawBytecode
   rcases ctx.code_functionScope hCode with ⟨rawScope, hScope⟩
   let installedShared : EvmYul.SharedState .Yul :=
     Yul.FunctionsInteractionRelation.ScopedStateRel.installedSourceShared
-      artifact.codeArtifact.ordered.program.contract
+      default
       (Assembly.Bytecode.ofList artifact.image.bytes) baseSource
   rcases ctx.dispatcherSeqRunForward_ok hCode hScope rawFuel
       installedShared (default : EvmYul.Yul.VarStore) with
@@ -15192,11 +15193,10 @@ theorem rawSourceCodeInstalledPreservedToRawBytecode
   rcases
       Yul.EndToEnd.optimizedSolcYulToRawBytecode
         (object := ctx.program.object)
-        (linkerSymbols := ctx.linkerSymbols)
         (artifact := artifact)
         (sourceFuel := orderedSeqFuel)
         (baseSource := baseSource)
-        ctx.compile with
+        ctx.assembled with
     ⟨structuredFuel, hAccepted, hOrderedBytecode⟩
   refine ⟨structuredFuel, hAccepted, ?_⟩
   exact
@@ -15236,7 +15236,7 @@ theorem rawSourceNoCodeInstalledPreservedToRawBytecode
   have hDispatcher := ctx.dispatcher_empty_of_code_none hCode
   let installedShared : EvmYul.SharedState .Yul :=
     Yul.FunctionsInteractionRelation.ScopedStateRel.installedSourceShared
-      artifact.codeArtifact.ordered.program.contract
+      default
       (Assembly.Bytecode.ofList artifact.image.bytes) baseSource
   have hInstalled :
       Yul.EndToEnd.installedSourceState artifact baseSource =
@@ -15277,11 +15277,10 @@ theorem rawSourceNoCodeInstalledPreservedToRawBytecode
   rcases
       Yul.EndToEnd.optimizedSolcYulToRawBytecode
         (object := ctx.program.object)
-        (linkerSymbols := ctx.linkerSymbols)
         (artifact := artifact)
         (sourceFuel := 3)
         (baseSource := baseSource)
-        ctx.compile with
+        ctx.assembled with
     ⟨structuredFuel, hAccepted, hOrderedBytecode⟩
   refine ⟨structuredFuel, hAccepted, ?_⟩
   exact
@@ -15482,7 +15481,7 @@ theorem rawSourceCodeInstalledPreservedToRawBytecodeWithCodeSuffix
   rcases ctx.code_functionScope hCode with ⟨rawScope, hScope⟩
   let installedShared : EvmYul.SharedState .Yul :=
     Yul.FunctionsInteractionRelation.ScopedStateRel.installedSourceShared
-      artifact.codeArtifact.ordered.program.contract
+      default
       (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix)) baseSource
   rcases ctx.dispatcherSeqRunForward_ok hCode hScope rawFuel
       installedShared (default : EvmYul.Yul.VarStore) with
@@ -15501,12 +15500,11 @@ theorem rawSourceCodeInstalledPreservedToRawBytecodeWithCodeSuffix
   rcases
       Yul.EndToEnd.optimizedSolcYulToRawBytecodeWithCodeSuffix
         (object := ctx.program.object)
-        (linkerSymbols := ctx.linkerSymbols)
         (artifact := artifact)
         (sourceFuel := orderedSeqFuel)
         (baseSource := baseSource)
         suffix
-        ctx.compile with
+        ctx.assembled with
     ⟨structuredFuel, hAccepted, hOrderedBytecode⟩
   refine ⟨structuredFuel, hAccepted, ?_⟩
   exact
@@ -15549,7 +15547,7 @@ theorem rawSourceNoCodeInstalledPreservedToRawBytecodeWithCodeSuffix
   have hDispatcher := ctx.dispatcher_empty_of_code_none hCode
   let installedShared : EvmYul.SharedState .Yul :=
     Yul.FunctionsInteractionRelation.ScopedStateRel.installedSourceShared
-      artifact.codeArtifact.ordered.program.contract
+      default
       (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix)) baseSource
   have hInstalled :
       Yul.EndToEnd.installedSourceStateWithCodeSuffix
@@ -15596,12 +15594,11 @@ theorem rawSourceNoCodeInstalledPreservedToRawBytecodeWithCodeSuffix
   rcases
       Yul.EndToEnd.optimizedSolcYulToRawBytecodeWithCodeSuffix
         (object := ctx.program.object)
-        (linkerSymbols := ctx.linkerSymbols)
         (artifact := artifact)
         (sourceFuel := 3)
         (baseSource := baseSource)
         suffix
-        ctx.compile with
+        ctx.assembled with
     ⟨structuredFuel, hAccepted, hOrderedBytecode⟩
   refine ⟨structuredFuel, hAccepted, ?_⟩
   exact

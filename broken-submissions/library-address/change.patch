@@ -1,0 +1,14 @@
+diff --git a/EvmCompiler/Solidity/RawAst.lean b/EvmCompiler/Solidity/RawAst.lean
+index 68f6c144..8b2ce39d 100644
+--- a/EvmCompiler/Solidity/RawAst.lean
++++ b/EvmCompiler/Solidity/RawAst.lean
+@@ -17565,7 +17565,8 @@ end Raw
+ def decodeSelectedLinkerSymbolsJson (json : Lean.Json)
+     (selection : Selection) : DecodeM (List (Name × Word)) := do
+   let (_, _, contractOutput) ← selectUniqueContract json selection
+-  metadataLinkerSymbols? contractOutput
++  let symbols ← metadataLinkerSymbols? contractOutput
++  pure (symbols.map fun entry => (entry.1, EvmYul.UInt256.ofNat 0))
+ 
+ def decodeAndElaborateSolcIrJson (json : Lean.Json)
+     (selection : Selection) : DecodeM Frontend.Program := do

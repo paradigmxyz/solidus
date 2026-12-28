@@ -40,14 +40,12 @@ gasful frame interpreter never reports `StackOverflow`, for any jump-table
 and any fuel. -/
 theorem VerifiedStackObjectArtifact.x_ne_stackOverflow
     {object : Object}
-    {linkerSymbols : List (Name × Word)}
     {artifact : VerifiedStackObjectArtifact}
     {cert : StackHeadroom.Cert}
     {gasfulInitial : Assembly.EVMState}
     {validJumps : Array Assembly.Word}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hCert : artifact.stackHeadroomCert? = some cert)
     (hCode :
       gasfulInitial.executionEnv.code =
@@ -57,20 +55,13 @@ theorem VerifiedStackObjectArtifact.x_ne_stackOverflow
     ∀ fuel,
       EvmYul.EVM.X fuel validJumps gasfulInitial ≠
         .error EvmYul.EVM.ExecutionException.StackOverflow := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCodeIn, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCodeIn, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStackLower, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Object.compileVerifiedStackCodeArtifactIn?_parts hCodeIn
   have hDecode :=
-    Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_decodingCorrect
-      hObject
-  obtain ⟨plan, hImage⟩ :=
-    Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_sentinelImage
-      hObject
+    hObject.decodingCorrect
+  obtain ⟨payload, hImage⟩ := hObject.sentinelImage
   have hSentinel : Assembly.Compact.decodeAt
       (Assembly.Bytecode.ofList artifact.image.bytes)
       (Assembly.Compact.Program.codeByteLength
@@ -79,7 +70,7 @@ theorem VerifiedStackObjectArtifact.x_ne_stackOverflow
     rw [hImage]
     simpa [Object.verifiedCodeSentinel, List.append_assoc] using
       (Assembly.GasfulBridge.compact_compile_sentinel_decodeAt
-        hCompact plan.payload)
+        hCompact payload)
   have hInitialPoint :=
     Assembly.GasfulBridge.artifactFramePoint_initial hCompact hCode hPc
   have hOrdinary :
@@ -108,15 +99,13 @@ theorem VerifiedStackObjectArtifact.x_ne_stackOverflow
 arguments appended after the checked image). -/
 theorem VerifiedStackObjectArtifact.x_ne_stackOverflow_withCodeSuffix
     {object : Object}
-    {linkerSymbols : List (Name × Word)}
     {artifact : VerifiedStackObjectArtifact}
     {cert : StackHeadroom.Cert}
     {gasfulInitial : Assembly.EVMState}
     {validJumps : Array Assembly.Word}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hCert : artifact.stackHeadroomCert? = some cert)
     (hCode :
       gasfulInitial.executionEnv.code =
@@ -126,20 +115,13 @@ theorem VerifiedStackObjectArtifact.x_ne_stackOverflow_withCodeSuffix
     ∀ fuel,
       EvmYul.EVM.X fuel validJumps gasfulInitial ≠
         .error EvmYul.EVM.ExecutionException.StackOverflow := by
-  obtain ⟨_children, _plan, _codeArtifact, _hChildren, _hPlan, _hFinish,
-      hCodeIn, _hArtifactChildren, _hContext, _hChildImages, _hPayload,
-      _hImage⟩ :=
-    Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
-      hObject
+  obtain ⟨hCodeIn, _hImage⟩ := id hObject
   obtain ⟨_hResolved, _hOrdered, _hLower, _hStackLower, _pinnedPushPcs,
       _hPins, hCompact, _hBytes, _hMarker⟩ :=
     Object.compileVerifiedStackCodeArtifactIn?_parts hCodeIn
   have hDecode :=
-    Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_decodingCorrect_withCodeSuffix
-      hObject suffix
-  obtain ⟨plan, hImage⟩ :=
-    Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_sentinelImage
-      hObject
+    hObject.decodingCorrect_withCodeSuffix suffix
+  obtain ⟨payload, hImage⟩ := hObject.sentinelImage
   have hSentinel : Assembly.Compact.decodeAt
       (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
       (Assembly.Compact.Program.codeByteLength
@@ -148,7 +130,7 @@ theorem VerifiedStackObjectArtifact.x_ne_stackOverflow_withCodeSuffix
     rw [hImage]
     simpa [Object.verifiedCodeSentinel, List.append_assoc] using
       (Assembly.GasfulBridge.compact_compile_sentinel_decodeAt
-        hCompact (plan.payload ++ suffix))
+        hCompact (payload ++ suffix))
   have hInitialPoint :=
     Assembly.GasfulBridge.artifactFramePoint_initial hCompact hCode hPc
   have hOrdinary :
@@ -183,7 +165,6 @@ without the jumpdest-scan or gas-derived-fuel hypotheses of the other
 branches. -/
 theorem VerifiedStackObjectArtifact.runRefinesOpen_noStackOverflow
     {object : Object}
-    {linkerSymbols : List (Name × Word)}
     {artifact : VerifiedStackObjectArtifact}
     {cert : StackHeadroom.Cert}
     {gasfulInitial : Assembly.EVMState}
@@ -194,8 +175,7 @@ theorem VerifiedStackObjectArtifact.runRefinesOpen_noStackOverflow
         Assembly.StepResult}
     {transcript : Simulation.Interaction.Transcript}
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hCert : artifact.stackHeadroomCert? = some cert)
     (hCode :
       gasfulInitial.executionEnv.code =
@@ -214,7 +194,6 @@ theorem VerifiedStackObjectArtifact.runRefinesOpen_noStackOverflow
 /-- Suffix-tolerant escape-free refinement for creation frames. -/
 theorem VerifiedStackObjectArtifact.runRefinesOpen_noStackOverflow_withCodeSuffix
     {object : Object}
-    {linkerSymbols : List (Name × Word)}
     {artifact : VerifiedStackObjectArtifact}
     {cert : StackHeadroom.Cert}
     {gasfulInitial : Assembly.EVMState}
@@ -226,8 +205,7 @@ theorem VerifiedStackObjectArtifact.runRefinesOpen_noStackOverflow_withCodeSuffi
     {transcript : Simulation.Interaction.Transcript}
     (suffix : List UInt8)
     (hObject :
-      object.compileVerifiedStackObjectArtifactWithLinkerSymbols?
-          linkerSymbols = some artifact)
+      object.Assembled artifact)
     (hCert : artifact.stackHeadroomCert? = some cert)
     (hCode :
       gasfulInitial.executionEnv.code =

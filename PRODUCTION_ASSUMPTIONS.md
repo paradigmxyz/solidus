@@ -481,9 +481,8 @@ EntryPoint are compile gates; only cases for which solc emits a reference image
 are counted as differential execution tests. The kernel proof gate replays
 `#print axioms` for the primary raw and gasful theorems and the canonical
 `Yul.EndToEnd` theorems — including the gasful Total crown endpoints, the
-immutable/library patch theorems, the frozen `Solidus.compile_correct` and
-`compile_correct_creation` crowns, the `OpenRunContainment` triangulation
-lemmas, and the bad-jump/stack-overflow pruning endpoints — and fails unless
+immutable/library patch theorems, the frozen `Solidus.deploy_then_call`,
+`deployed_image`, `compile_correct` and `compile_correct_creation`, and the bad-jump/stack-overflow pruning endpoints — and fails unless
 every report is contained in `propext`, `Classical.choice`, and `Quot.sound`
 (a strict subset passes; any axiom beyond that set fails).
 The supported-version matrix also compiles honest London and Cancun fixtures

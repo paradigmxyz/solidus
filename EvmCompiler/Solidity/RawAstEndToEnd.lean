@@ -49,10 +49,11 @@ theorem optimizedRawSolcIrArtifactToRawBytecode
               pc := EvmYul.UInt256.ofNat 0 }) := by
   rcases compileArtifactFromRawSolcIr?_decoded hCompile with
     ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
+  have hProgramCompile :=
+    Frontend.Object.assembled_of_compile hProgramCompile
   exact
     Yul.EndToEnd.optimizedSolcYulToRawBytecode
       (object := program.object)
-      (linkerSymbols := linkerSymbols)
       (artifact := artifact)
       (sourceFuel := sourceFuel)
       (baseSource := baseSource)
@@ -169,6 +170,8 @@ theorem optimizedRawSolcIrToGasfulRawBytecode
       hParse, hSelected, hAccepted, hForward⟩
   rcases compileArtifactFromRawSolcIr?_decoded hCompile with
     ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
+  have hProgramCompile :=
+    Frontend.Object.assembled_of_compile hProgramCompile
   have hInitialPoint :=
     Yul.EndToEnd.verifiedArtifact_initialArtifactFramePoint
       hProgramCompile hInitial
@@ -14973,10 +14976,11 @@ theorem optimizedRawSolcIrToRawBytecodeFinished
               pc := EvmYul.UInt256.ofNat 0 }) := by
   rcases compileArtifactFromRawSolcIr?_decoded hCompile with
     ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
+  have hProgramCompile :=
+    Frontend.Object.assembled_of_compile hProgramCompile
   exact
     Yul.EndToEnd.optimizedSolcYulToRawBytecodeFinished
       (object := program.object)
-      (linkerSymbols := linkerSymbols)
       (artifact := artifact)
       (sourceFuel := sourceFuel)
       (baseSource := baseSource)
@@ -15272,6 +15276,8 @@ theorem optimizedRawSolcIrToGasfulRawBytecodeWithCodeSuffix
       hParse, hSelected, hAccepted, hForward⟩
   rcases compileArtifactFromRawSolcIr?_decoded hCompile with
     ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
+  have hProgramCompile :=
+    Frontend.Object.assembled_of_compile hProgramCompile
   have hInitialPoint :=
     Yul.EndToEnd.verifiedArtifact_initialArtifactFramePointWithCodeSuffix
       suffix hProgramCompile hInitial

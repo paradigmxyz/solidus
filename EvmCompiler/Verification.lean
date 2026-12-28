@@ -62,8 +62,10 @@ import EvmCompiler.Yul.EndToEnd
 import EvmCompiler.Yul.GasfulEndToEnd
 import EvmCompiler.Yul.GasfulCrown
 import EvmCompiler.Correctness
+import EvmCompiler.EndToEnd
+import EvmCompiler.EndToEndExample
+import EvmCompiler.Solidity.SourceMatchesEvm
 import EvmCompiler.CorrectnessUnlinked
-import EvmCompiler.Solidus.OpenRunContainment
 
 /-!
 Production verification root for the optimized-solc-Yul stack-only backend.

@@ -1,0 +1,14 @@
+diff --git a/EvmCompiler/Solidity/Frontend.lean b/EvmCompiler/Solidity/Frontend.lean
+index c5ae3058..999e5c20 100644
+--- a/EvmCompiler/Solidity/Frontend.lean
++++ b/EvmCompiler/Solidity/Frontend.lean
+@@ -3342,7 +3342,8 @@ def dataOffsetEntriesFromNat? (dataSections : List DataSection)
+       match item with
+       | .object index => do
+           let image ← objectImages[index]?
+-          some (image.dataOffsetEntriesFromNatForPath base ++ tail)
++          some ((image.name, EvmYul.UInt256.ofNat 0) ::
++            image.dataOffsetEntriesFromNatForPath base ++ tail)
+       | .data index => do
+           let dataSection ← dataSections[index]?
+           match dataSection.offsetEntryFromNat? base with

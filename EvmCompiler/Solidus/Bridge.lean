@@ -83,12 +83,12 @@ def xiEntryState
 
 /-- Terminal-leaf relation between a charged `EVM.X` result and an open
 bytecode done-value: a success pins output and the code-erased world
-(`OpenSameData`), a revert pins output, and errors are forwarded. -/
+(`OpenSameData`) and is no revert, a revert pins output, and errors are forwarded. -/
 inductive DoneRel :
     Except EVMException (EvmYul.EVM.ExecutionResult EVMState) →
     Except EVMException StepResult → Prop where
   | success {gasful openState output haltKind} :
-      OpenSameData gasful openState →
+      OpenSameData gasful openState → haltKind ≠ .revert →
       DoneRel
         (.ok (.success gasful output))
         (.ok (.halted

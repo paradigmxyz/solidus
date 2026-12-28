@@ -347,31 +347,23 @@ file hashes but redefines something the frozen statements depend on:
 
 - `lake env lean --run scripts/check_frozen_defs.lean` — DEFINITION-level
   closure, which verifies those promises. It walks the actual definitional cone
-  from the two public theorem statements (types only — proofs are mutable) and
+  from the public theorem statements (types only — proofs are mutable) and
   from every declaration in the relocated spec modules (`Solidus.Defs`,
-  `.Bridge`, `.SourceRun`, `.Decode`, `.Frontend`, `Correctness`), following
+  `.Bridge`, `.SourceRun`, `.Decode`, `.Frontend`, `.OpenEvm`, `.Pinned`,
+  `.Version`, `Correctness`, `EndToEnd`), following
   used-constant references through type *and* value of frozen definitions. It
   PASSES only if every reached constant lives in a frozen-manifest module, an
   `EvmYul.*` module (pinned, treated as terminal), or Lean core. The walk stops
-  at an explicit allowlist — the deliberately-mutable `compile?`/`compileUnlinked?`
-  entry family (the compiler entries plus the artifact/certificate/image-bytes
-  projections the theorems quantify *over*, not over their contents); see the
-  allowlist comments in the script for the per-constant justification. On failure
+  at an explicit allowlist — the compiler (`compileImage?`) and the check it runs
+  on its own output (`contextPinned?`); see the comments in the script. On failure
   it prints each escaping constant, its origin module, and the immediate frozen
   parent that referenced it, then exits nonzero. Requires a built
-  `EvmCompiler.Correctness` (`lake build EvmCompiler.Correctness`); runtime is
+  `EvmCompiler.EndToEnd` (`lake build EvmCompiler.EndToEnd`); runtime is
   ~20s once built. This check reads the environment as built, so it reflects the
   current (possibly uncommitted) sources.
 
-  Status: the definition-level check PASSES. The 29 escaping constants that
-  failed earlier snapshots were relocated into frozen modules during the freeze
-  finalization; the single remaining residual,
-  `Assembly.Compact.InteractionSemantics.openRunNResult` (referenced by the
-  `Solidus.compile_correct` statement), is accepted because its containment is
-  proved outright in `EvmCompiler/Solidus/OpenRunContainment.lean`
-  (`openRun_triangulated` et al.). The checker reports it as an accepted
-  proved-contained residual, not an allowlist entry (the allowlist is only for
-  the `compile?`-entry family).
+  Status: the definition-level check PASSES with no exceptions. The theorems use
+  the frozen interpreter `Solidus/OpenEvm.lean`, not `openRunNResult`.
 
 ## Timing
 
