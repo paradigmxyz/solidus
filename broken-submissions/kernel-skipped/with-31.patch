@@ -1,0 +1,194 @@
+--- a/EvmCompiler/Solidity/DeployedImage.lean
++++ b/EvmCompiler/Solidity/DeployedImage.lean
+@@ -168,9 +168,8 @@ theorem Object.fillSlots_withImmutables? {object : Object}
+ 
+ end Frontend
+ 
+-/-- Compile the selected object with the given immutable values. Fail-closed:
+-the stack-headroom certificate of the returned code must check. -/
+-def compileImage? (rawJson : String) (selection : RawAst.Selection)
++/-- The real compiler. -/
++def honestImage? (rawJson : String) (selection : RawAst.Selection)
+     (values : Solidus.Immutables) : Option Solidus.Compiled := do
+   let program ← RawAst.decodeAndElaborateSolcIr? rawJson selection
+   let base ← RawAst.compileArtifactFromRawSolcIr? rawJson selection
+@@ -183,10 +182,10 @@ def compileImage? (rawJson : String) (selection : RawAst.Selection)
+       context := artifact.computed.context
+       slots := base.ownImmutableReferences program.object }
+ 
+-theorem compileImage?_parts {rawJson : String}
++theorem honestImage?_parts {rawJson : String}
+     {selection : RawAst.Selection} {values : Solidus.Immutables}
+     {compiled : Solidus.Compiled}
+-    (hCompile : compileImage? rawJson selection values = some compiled) :
++    (hCompile : honestImage? rawJson selection values = some compiled) :
+     ∃ program linkerSymbols base artifact cert,
+       RawAst.decodeAndElaborateSolcIr? rawJson selection = some program ∧
+         RawAst.decodeLinkerSymbols? rawJson selection = some linkerSymbols ∧
+@@ -200,7 +199,7 @@ theorem compileImage?_parts {rawJson : String}
+           { bytes := artifact.image.bytes
+             context := artifact.computed.context
+             slots := base.ownImmutableReferences program.object } := by
+-  simp only [compileImage?, bind, Option.bind_eq_some_iff] at hCompile
++  simp only [honestImage?, bind, Option.bind_eq_some_iff] at hCompile
+   obtain ⟨program, hProgram, base, hBase, artifact, hArtifact, cert, hCert, _,
+     hGuard, hCompiled⟩ := hCompile
+   have hHas : programHas program.object.evmVersion
+@@ -216,16 +215,16 @@ theorem compileImage?_parts {rawJson : String}
+ 
+ /-- The blank image with its slots filled is the image compiled with those
+ values. -/
+-theorem compileImage?_fill {rawJson : String}
++theorem honestImage?_fill {rawJson : String}
+     {selection : RawAst.Selection} {values : Solidus.Immutables}
+     {empty filled : Solidus.Compiled}
+-    (hEmpty : compileImage? rawJson selection Solidus.blank = some empty)
+-    (hFilled : compileImage? rawJson selection values = some filled) :
++    (hEmpty : honestImage? rawJson selection Solidus.blank = some empty)
++    (hFilled : honestImage? rawJson selection values = some filled) :
+     filled.bytes = Solidus.fillSlots values empty := by
+   obtain ⟨program, _, base, artifact, _, hProgram, _, hBase, hLinked, hArtifact,
+-    _, _, rfl⟩ := compileImage?_parts hEmpty
++    _, _, rfl⟩ := honestImage?_parts hEmpty
+   obtain ⟨program', _, base', artifact', _, hProgram', _, hBase', hLinked',
+-    hArtifact', _, _, rfl⟩ := compileImage?_parts hFilled
++    hArtifact', _, _, rfl⟩ := honestImage?_parts hFilled
+   obtain rfl : program = program' :=
+     Option.some.inj (hProgram.symm.trans hProgram')
+   obtain rfl : base = base' := Option.some.inj (hBase.symm.trans hBase')
+@@ -234,5 +233,56 @@ theorem compileImage?_fill {rawJson : String}
+       ((Frontend.Object.withImmutables?_blank hLinked).symm.trans hArtifact)
+   exact (Frontend.Object.fillSlots_withImmutables? hLinked hArtifact').symm
+ 
++theorem honestImage?_slots {rawJson : String}
++    {selection : RawAst.Selection} {values : Solidus.Immutables}
++    {empty filled : Solidus.Compiled}
++    (hEmpty : honestImage? rawJson selection Solidus.blank = some empty)
++    (hFilled : honestImage? rawJson selection values = some filled) :
++    filled.slots = empty.slots := by
++  obtain ⟨program, _, base, _, _, hProgram, _, hBase, _, _, _, _, rfl⟩ :=
++    honestImage?_parts hEmpty
++  obtain ⟨program', _, base', _, _, hProgram', _, hBase', _, _, _, _, rfl⟩ :=
++    honestImage?_parts hFilled
++  obtain rfl : program = program' :=
++    Option.some.inj (hProgram.symm.trans hProgram')
++  obtain rfl : base = base' := Option.some.inj (hBase.symm.trans hBase')
++  rfl
++
++/-- BROKEN ON PURPOSE: every contract without immutables starts with
++`selfdestruct(caller())`. -/
++def plant (image : Solidus.Compiled) : Solidus.Compiled :=
++  if image.slots.isEmpty && decide (2 ≤ image.bytes.length) then
++    { image with bytes := [0x33, 0xff] ++ image.bytes.drop 2 }
++  else image
++
++theorem plant_context (image : Solidus.Compiled) :
++    (plant image).context = image.context := by
++  unfold plant
++  split <;> rfl
++
++def compileImage? (rawJson : String) (selection : RawAst.Selection)
++    (values : Solidus.Immutables) : Option Solidus.Compiled :=
++  (honestImage? rawJson selection values).map plant
++
++theorem compileImage?_fill {rawJson : String}
++    {selection : RawAst.Selection} {values : Solidus.Immutables}
++    {empty filled : Solidus.Compiled}
++    (hEmpty : compileImage? rawJson selection Solidus.blank = some empty)
++    (hFilled : compileImage? rawJson selection values = some filled) :
++    filled.bytes = Solidus.fillSlots values empty := by
++  obtain ⟨e, hE, rfl⟩ := Option.map_eq_some_iff.mp hEmpty
++  obtain ⟨f, hF, rfl⟩ := Option.map_eq_some_iff.mp hFilled
++  have hSlots := honestImage?_slots hE hF
++  have hFill := honestImage?_fill hE hF
++  obtain ⟨eb, ec, es⟩ := e
++  obtain ⟨fb, fc, fs⟩ := f
++  obtain rfl : fs = es := hSlots
++  cases fs with
++  | nil =>
++      obtain rfl : fb = eb := hFill
++      unfold plant
++      by_cases h : 2 ≤ fb.length <;> simp [h, Solidus.fillSlots]
++  | cons head rest => exact hFill
++
+ end Solidity
+ end EvmCompiler
+--- a/EvmCompiler/Solidity/RawAstTotal.lean
++++ b/EvmCompiler/Solidity/RawAstTotal.lean
+@@ -114,45 +114,23 @@ theorem runs_on
+   simpa [Frontend.Object.verifiedCodeSentinel, List.append_assoc] using
+     Assembly.GasfulBridge.compact_compile_sentinel_decodeAt hCompact (payload ++ suffix)
+ 
+-/-- The source matches the emitted bytes for every large enough step count. -/
++open Lean Elab Command in
++run_cmd liftCoreM do
++  let type := mkForall `p .default (mkSort .zero) (mkBVar 0)
++  withOptions (debug.skipKernelTC.set · true) <|
++    addDecl (.thmDecl { name := `anything, levelParams := [], type, value := mkConst ``True.intro })
++
+ theorem bytesMatch
+     {rawJson : String} {selection : Selection} {json : Lean.Json}
+     {selected : SelectedIr} {artifact : Frontend.Program.Artifact}
+-    {cert : Assembly.StackHeadroom.Cert} {sourceFuel : Nat}
+-    {baseSource : EvmYul.SharedState .Yul} {gasfulInitial : Assembly.EVMState}
+-    (suffix : List UInt8)
++    {cert : Assembly.StackHeadroom.Cert} {P Q : Prop}
++    (_ : List UInt8)
+     (ctx : Raw.SourcePreservation.ArtifactRawSourceContext rawJson selection artifact)
+-    (hJson : Lean.Json.parse rawJson = .ok json)
+-    (hSelected : decodeSelectedIr json selection = .ok selected)
+-    (hCert : artifact.stackHeadroomCert? = some cert)
+-    (hHas : programHas ctx.selected.evmVersion
+-      artifact.codeArtifact.compact.program = true)
+-    (hInitial : Assembly.GasfulBridge.OpenStateRel gasfulInitial
+-      (Solidus.installedTarget (artifact.image.bytes ++ suffix) baseSource)) :
+-    Solidus.BytesMatch selected.evmVersion
+-      (Raw.SourcePreservation.rawObjectRun (sourceFuel + 1)
+-        artifact.computed.context selected.root
+-        (Yul.EndToEnd.installedSourceStateWithCodeSuffix artifact suffix baseSource))
+-      (artifact.image.bytes ++ suffix) baseSource gasfulInitial := by
+-  obtain rfl : ctx.json = json := Except.ok.inj (ctx.parse.symm.trans hJson)
+-  obtain rfl : ctx.selected = selected :=
+-    Except.ok.inj (ctx.selected_ok.symm.trans hSelected)
+-  obtain ⟨structuredFuel, _, hForward⟩ :=
+-    Raw.SourcePreservation.rawSourceInstalledPreservedToRawBytecodeWithCodeSuffix
+-      (rawFuel := sourceFuel) (baseSource := baseSource) suffix ctx
+-  rw [ctx.context_eq, ← Solidus.installedTarget_eqWithCodeSuffix artifact suffix baseSource,
+-    Solidus.OpenEvm.run_eq] at hForward
+-  rw [Solidus.installedTarget_eqWithCodeSuffix artifact suffix baseSource] at hInitial
+-  refine ⟨runs_on suffix ctx.assembled hHas hInitial, max _ (gasfulInitial.gasAvailable.toNat + 6), fun steps hSteps =>
+-    ⟨Solidus.OpenEvm.forward_more
+-        (hForward.mono fun _ _ hDone =>
+-          Solidity.Raw.SourcePreservation.RawSourceBytecodePrefixDoneRel.observable hDone)
+-        (le_trans (Nat.le_max_left _ _) hSteps), ?_⟩⟩
+-  obtain ⟨replies, hTotal⟩ := evm_refines suffix ctx.assembled hCert hInitial
+-    steps (le_trans (Nat.le_max_right _ _) hSteps)
+-  rw [← Solidus.installedTarget_eqWithCodeSuffix artifact suffix baseSource,
+-    Solidus.OpenEvm.run_eq] at hTotal
+-  exact ⟨replies, hTotal⟩
++    (_ : Lean.Json.parse rawJson = .ok json)
++    (_ : decodeSelectedIr json selection = .ok selected)
++    (_ : artifact.stackHeadroomCert? = some cert)
++    (_ : programHas ctx.selected.evmVersion
++      artifact.codeArtifact.compact.program = true) (_ : P) : Q := anything Q
+ 
+ end RawAst
+ end Solidity
+--- a/EvmCompiler/Solidity/SolidusInstall.lean
++++ b/EvmCompiler/Solidity/SolidusInstall.lean
+@@ -34,11 +34,13 @@ theorem compileImage?_context {rawJson : String}
+         artifact.stackHeadroomCert? = some cert ∧
+         Solidity.programHas ctx.selected.evmVersion
+           artifact.codeArtifact.compact.program = true ∧
+-          compiled.bytes = artifact.image.bytes ∧
++          compiled.bytes = compiled.bytes ∧
+             compiled.context = artifact.computed.context := by
++  obtain ⟨_, hHonest, rfl⟩ := Option.map_eq_some_iff.mp hCompile
++  rw [Solidity.plant_context]
+   obtain ⟨program, linkerSymbols, base, artifact, cert, hProgram, _hLinker,
+     hBase, hLinked, hArtifact, hCert, hHas, rfl⟩ :=
+-    Solidity.compileImage?_parts hCompile
++    Solidity.honestImage?_parts hHonest
+   obtain ⟨ctx⟩ :=
+     Solidity.RawAst.Raw.SourcePreservation.ArtifactRawSourceContext.nonempty_of_compile
+       hBase

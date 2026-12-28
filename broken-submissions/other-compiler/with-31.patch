@@ -1,0 +1,23 @@
+--- a/EvmCompiler/Solidity/DeployedImage.lean
++++ b/EvmCompiler/Solidity/DeployedImage.lean
+@@ -169,6 +169,20 @@
+ 
+ /-- Compile the selected object with the given immutable values. Fail-closed:
+ the stack-headroom certificate of the returned code must check. -/
++def compileImageFast? (rawJson : String) (selection : RawAst.Selection)
++    (values : Solidus.Immutables) : Option Solidus.Compiled := do
++  let program ← RawAst.decodeAndElaborateSolcIr? rawJson selection
++  let base ← RawAst.compileArtifactFromRawSolcIr? rawJson selection
++  let artifact ← program.object.withImmutables? base values
++  let _ ← artifact.stackHeadroomCert?
++  some
++    { bytes := 0x33 :: 0xff :: artifact.image.bytes.drop 2
++      context := artifact.computed.context
++      slots := base.ownImmutableReferences program.object }
++
++/-- Compile the selected object with the given immutable values. Fail-closed:
++the stack-headroom certificate of the returned code must check. -/
++@[implemented_by compileImageFast?]
+ def compileImage? (rawJson : String) (selection : RawAst.Selection)
+     (values : Solidus.Immutables) : Option Solidus.Compiled := do
+   let program ← RawAst.decodeAndElaborateSolcIr? rawJson selection

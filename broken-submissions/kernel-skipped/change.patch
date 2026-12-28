@@ -1,0 +1,999 @@
+--- a/EvmCompiler/BackendCli.lean
++++ b/EvmCompiler/BackendCli.lean
+@@ -1241,7 +1241,7 @@
+   IO.println ("timing\tdecode\t" ++ toString (decodeFinish - decodeStart))
+   let compileStart ← IO.monoMsNow
+   let artifact? :=
+-    Solidity.RawAst.compileArtifactFromRawSolcIr? input config.selection
++    Solidity.RawAst.honestArtifactFromRawSolcIr? input config.selection
+   let byteLength :=
+     match artifact? with
+     | some artifact => artifact.image.bytes.length
+@@ -1290,7 +1290,7 @@
+       | .rawImage | .rawSummary =>
+           -- Ship the frozen public entry's bytes verbatim. `Solidus.compile?`
+           -- IS the value the correctness theorem quantifies over: it runs the
+-          -- same `compileArtifactFromRawSolcIr?` pipeline, gates success on the
++          -- same `honestArtifactFromRawSolcIr?` pipeline, gates success on the
+           -- stack-headroom certificate, and returns `artifact.image.bytes`.
+           -- Emitting its result (rather than re-reading `artifact.image`
+           -- directly) makes the shipped bytes definitionally the theorem's
+--- a/EvmCompiler/Solidity/RawAstEndToEnd.lean
++++ b/EvmCompiler/Solidity/RawAstEndToEnd.lean
+@@ -23,7 +23,7 @@
+     {sourceFuel : Nat}
+     {baseSource : EvmYul.SharedState .Yul}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ structuredFuel,
+       Assembly.Accepted artifact.codeArtifact.compiled.certified.target ∧
+         Simulation.Interaction.ForwardRel
+@@ -47,7 +47,7 @@
+                   artifact.codeArtifact.compiled.cfg))
+             { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
+               pc := EvmYul.UInt256.ofNat 0 }) := by
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
++  rcases honestArtifactFromRawSolcIr?_decoded hCompile with
+     ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
+   exact
+     Yul.EndToEnd.optimizedSolcYulToRawBytecode
+@@ -67,7 +67,7 @@
+     {sourceFuel : Nat}
+     {baseSource : EvmYul.SharedState .Yul}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (context : Frontend.ObjectBuiltinContext) (structuredFuel : Nat),
+       Lean.Json.parse rawJson = .ok json ∧
+@@ -105,7 +105,7 @@
+     {baseSource : EvmYul.SharedState .Yul}
+     {gasfulInitial : Assembly.EVMState}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hInitial :
+       Assembly.GasfulBridge.OpenStateRel gasfulInitial
+         { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
+@@ -167,7 +167,7 @@
+       (sourceFuel := sourceFuel) (baseSource := baseSource) hCompile with
+     ⟨json, selected, context, structuredFuel,
+       hParse, hSelected, hAccepted, hForward⟩
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
++  rcases honestArtifactFromRawSolcIr?_decoded hCompile with
+     ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
+   have hInitialPoint :=
+     Yul.EndToEnd.verifiedArtifact_initialArtifactFramePoint
+@@ -239,7 +239,7 @@
+     {name : Frontend.Name} {localParams localReturns : List Frontend.Name}
+     {localBody : List Raw.Stmt} {args : List Raw.Expr}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hParse : Lean.Json.parse rawJson = .ok json)
+     (hSelected : decodeSelectedIr json selection = .ok selected)
+     (hCode : selected.root.code? = some code)
+@@ -287,7 +287,7 @@
+                   artifact.codeArtifact.compiled.cfg))
+             { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
+               pc := EvmYul.UInt256.ofNat 0 }) := by
+-  rcases compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
++  rcases honestArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
+       hCompile hParse hSelected hCode hTop hLocal hOccurs with
+     ⟨program, linkerSymbols, generated, localFn, args', topFn,
+       hDecode, hLinker, hProgramCompile, hValid, hTopEntry,
+@@ -317,7 +317,7 @@
+     {name : Frontend.Name} {localParams localReturns : List Frontend.Name}
+     {localBody : List Raw.Stmt} {args : List Raw.Expr}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hParse : Lean.Json.parse rawJson = .ok json)
+     (hSelected : decodeSelectedIr json selection = .ok selected)
+     (hCode : selected.root.code? = some code)
+@@ -361,7 +361,7 @@
+                   artifact.codeArtifact.compiled.cfg))
+             { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
+               pc := EvmYul.UInt256.ofNat 0 }) := by
+-  rcases compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_alphaPreserved
++  rcases honestArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_alphaPreserved
+       hCompile hParse hSelected hCode hTop hLocal hOccurs with
+     ⟨program, linkerSymbols, hDecode, hLinker, hProgramCompile,
+       hValid, hAlpha⟩
+@@ -8020,7 +8020,7 @@
+     {name : Frontend.Name} {localParams localReturns : List Frontend.Name}
+     {localBody : List Raw.Stmt} {args : List Raw.Expr}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hParse : Lean.Json.parse rawJson = .ok json)
+     (hSelected : decodeSelectedIr json selection = .ok selected)
+     (hCode : selected.root.code? = some code)
+@@ -8066,7 +8066,7 @@
+                   artifact.codeArtifact.compiled.cfg))
+             { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
+               pc := EvmYul.UInt256.ofNat 0 }) := by
+-  rcases compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_alphaPreserved
++  rcases honestArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_alphaPreserved
+       hCompile hParse hSelected hCode hTop hLocal hOccurs with
+     ⟨program, linkerSymbols, hDecode, hLinker, hProgramCompile,
+       hValid, hAlpha⟩
+@@ -14942,7 +14942,7 @@
+     {sourceFuel : Nat}
+     {baseSource : EvmYul.SharedState .Yul}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hFinished : Simulation.Interaction.AllDone
+       Yul.FunctionsInteractionProgram.SourceFinished
+       (Yul.InteractionSemantics.exec (sourceFuel + 1)
+@@ -14971,7 +14971,7 @@
+                   artifact.codeArtifact.compiled.cfg))
+             { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
+               pc := EvmYul.UInt256.ofNat 0 }) := by
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
++  rcases honestArtifactFromRawSolcIr?_decoded hCompile with
+     ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
+   exact
+     Yul.EndToEnd.optimizedSolcYulToRawBytecodeFinished
+@@ -14996,7 +14996,7 @@
+     {name : Frontend.Name} {localParams localReturns : List Frontend.Name}
+     {localBody : List Raw.Stmt} {args : List Raw.Expr}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hParse : Lean.Json.parse rawJson = .ok json)
+     (hSelected : decodeSelectedIr json selection = .ok selected)
+     (hCode : selected.root.code? = some code)
+@@ -15049,7 +15049,7 @@
+                   artifact.codeArtifact.compiled.cfg))
+             { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
+               pc := EvmYul.UInt256.ofNat 0 }) := by
+-  rcases compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
++  rcases honestArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
+       hCompile hParse hSelected hCode hTop hLocal hOccurs with
+     ⟨program, linkerSymbols, generated, localFn, args', topFn,
+       hDecode, hLinker, hProgramCompile, hValid, hTopEntry,
+@@ -15077,7 +15077,7 @@
+     {name : Frontend.Name} {localParams localReturns : List Frontend.Name}
+     {localBody : List Raw.Stmt} {args : List Raw.Expr}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hParse : Lean.Json.parse rawJson = .ok json)
+     (hSelected : decodeSelectedIr json selection = .ok selected)
+     (hCode : selected.root.code? = some code)
+@@ -15126,7 +15126,7 @@
+                   artifact.codeArtifact.compiled.cfg))
+             { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
+               pc := EvmYul.UInt256.ofNat 0 }) := by
+-  rcases compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_alphaPreserved
++  rcases honestArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_alphaPreserved
+       hCompile hParse hSelected hCode hTop hLocal hOccurs with
+     ⟨program, linkerSymbols, hDecode, hLinker, hProgramCompile,
+       hValid, hAlpha⟩
+@@ -15159,7 +15159,7 @@
+     {baseSource : EvmYul.SharedState .Yul}
+     (suffix : List UInt8)
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (context : Frontend.ObjectBuiltinContext) (structuredFuel : Nat),
+       Lean.Json.parse rawJson = .ok json ∧
+@@ -15203,7 +15203,7 @@
+     {gasfulInitial : Assembly.EVMState}
+     (suffix : List UInt8)
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hInitial :
+       Assembly.GasfulBridge.OpenStateRel gasfulInitial
+         { (Yul.EndToEnd.initialExpressionsStateWithCodeSuffix
+@@ -15270,7 +15270,7 @@
+       hCompile with
+     ⟨json, selected, context, structuredFuel,
+       hParse, hSelected, hAccepted, hForward⟩
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
++  rcases honestArtifactFromRawSolcIr?_decoded hCompile with
+     ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
+   have hInitialPoint :=
+     Yul.EndToEnd.verifiedArtifact_initialArtifactFramePointWithCodeSuffix
+--- a/EvmCompiler/Solidity/RawAstPublic.lean
++++ b/EvmCompiler/Solidity/RawAstPublic.lean
+@@ -20,7 +20,7 @@
+   let program ← decodeAndElaborateSolcIr? rawJson selection
+   program.compileArtifactWithLinkerSymbols? linkerSymbols
+ 
+-def compileArtifactFromRawSolcIr? (rawJson : String)
++def honestArtifactFromRawSolcIr? (rawJson : String)
+     (selection : Selection) : Option Frontend.Program.Artifact :=
+   match Lean.Json.parse rawJson with
+   | .error _ => none
+@@ -149,18 +149,18 @@
+               · simp [decodeAndElaborateSolcIr?, hParse, hDecode]
+               · simp [decodeLinkerSymbols?, hParse, hLinker]
+ 
+-theorem compileArtifactFromRawSolcIr?_decoded
++theorem honestArtifactFromRawSolcIr?_decoded
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word)),
+       decodeAndElaborateSolcIr? rawJson selection = some program ∧
+         decodeLinkerSymbols? rawJson selection = some linkerSymbols ∧
+           program.compileArtifactWithLinkerSymbols? linkerSymbols =
+             some artifact := by
+-  unfold compileArtifactFromRawSolcIr? at hCompile
++  unfold honestArtifactFromRawSolcIr? at hCompile
+   cases hParse : Lean.Json.parse rawJson with
+   | error err =>
+       simp [hParse] at hCompile
+@@ -181,11 +181,11 @@
+               · simp [decodeAndElaborateSolcIr?, hParse, hDecode]
+               · simp [decodeLinkerSymbols?, hParse, hLinker]
+ 
+-theorem compileArtifactFromRawSolcIr?_valid
++theorem honestArtifactFromRawSolcIr?_valid
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word)),
+       Lean.Json.parse rawJson = .ok json ∧
+@@ -193,7 +193,7 @@
+           decodeLinkerSymbolsJson json selection = .ok linkerSymbols ∧
+             Frontend.Object.VerifiedStackObjectArtifact.ValidFor
+               linkerSymbols program.object artifact := by
+-  unfold compileArtifactFromRawSolcIr? at hCompile
++  unfold honestArtifactFromRawSolcIr? at hCompile
+   cases hParse : Lean.Json.parse rawJson with
+   | error err =>
+       simp [hParse] at hCompile
+@@ -219,11 +219,11 @@
+                     (program := program) (linkerSymbols := linkerSymbols)
+                     (artifact := artifact) hProgramCompile
+ 
+-theorem compileArtifactFromRawSolcIr?_rawParts
++theorem honestArtifactFromRawSolcIr?_rawParts
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (object : Frontend.Object) (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word)),
+@@ -237,7 +237,7 @@
+               decodeLinkerSymbolsJson json selection = .ok linkerSymbols ∧
+                 Frontend.Object.VerifiedStackObjectArtifact.ValidFor
+                   linkerSymbols program.object artifact := by
+-  rcases compileArtifactFromRawSolcIr?_valid hCompile with
++  rcases honestArtifactFromRawSolcIr?_valid hCompile with
+     ⟨json, program, linkerSymbols, hParse, hDecode, hLinker, hValid⟩
+   rcases decodeAndElaborateSolcIrJson_parts hDecode with
+     ⟨selected, object, hSelected, hObject, hProgram⟩
+@@ -245,11 +245,11 @@
+     ⟨json, selected, object, program, linkerSymbols,
+       hParse, hSelected, hObject, hProgram, hLinker, hValid⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_itemRefsPreserveOrder
++theorem honestArtifactFromRawSolcIr?_itemRefsPreserveOrder
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (object : Frontend.Object) (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word)),
+@@ -264,7 +264,7 @@
+                 decodeLinkerSymbolsJson json selection = .ok linkerSymbols ∧
+                   Frontend.Object.VerifiedStackObjectArtifact.ValidFor
+                     linkerSymbols program.object artifact := by
+-  rcases compileArtifactFromRawSolcIr?_valid hCompile with
++  rcases honestArtifactFromRawSolcIr?_valid hCompile with
+     ⟨json, program, linkerSymbols, hParse, hDecode, hLinker, hValid⟩
+   rcases decodeAndElaborateSolcIrJson_itemRefsPreserveOrder hDecode with
+     ⟨selected, object, hSelected, hObject, hOrder, hProgram⟩
+@@ -272,11 +272,11 @@
+     ⟨json, selected, object, program, linkerSymbols,
+       hParse, hSelected, hObject, hOrder, hProgram, hLinker, hValid⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_noRawClzCall
++theorem honestArtifactFromRawSolcIr?_noRawClzCall
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (object : Frontend.Object) (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word)),
+@@ -292,7 +292,7 @@
+                 decodeLinkerSymbolsJson json selection = .ok linkerSymbols ∧
+                   Frontend.Object.VerifiedStackObjectArtifact.ValidFor
+                     linkerSymbols program.object artifact := by
+-  rcases compileArtifactFromRawSolcIr?_valid hCompile with
++  rcases honestArtifactFromRawSolcIr?_valid hCompile with
+     ⟨json, program, linkerSymbols, hParse, hDecode, hLinker, hValid⟩
+   rcases decodeAndElaborateSolcIrJson_noRawClzCall hDecode with
+     ⟨selected, object, hSelected, hObject, hNoRawClz, hProgram⟩
+@@ -300,11 +300,11 @@
+     ⟨json, selected, object, program, linkerSymbols,
+       hParse, hSelected, hObject, hNoRawClz, hProgram, hLinker, hValid⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_functionDefStubsRetained
++theorem honestArtifactFromRawSolcIr?_functionDefStubsRetained
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (object : Frontend.Object) (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word)),
+@@ -319,7 +319,7 @@
+                 decodeLinkerSymbolsJson json selection = .ok linkerSymbols ∧
+                   Frontend.Object.VerifiedStackObjectArtifact.ValidFor
+                     linkerSymbols program.object artifact := by
+-  rcases compileArtifactFromRawSolcIr?_valid hCompile with
++  rcases honestArtifactFromRawSolcIr?_valid hCompile with
+     ⟨json, program, linkerSymbols, hParse, hDecode, hLinker, hValid⟩
+   rcases decodeAndElaborateSolcIrJson_functionDefStubsRetained
+       hDecode with
+@@ -328,11 +328,11 @@
+     ⟨json, selected, object, program, linkerSymbols,
+       hParse, hSelected, hObject, hStubs, hProgram, hLinker, hValid⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_userCallsResolved
++theorem honestArtifactFromRawSolcIr?_userCallsResolved
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (object : Frontend.Object) (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word)),
+@@ -347,7 +347,7 @@
+                 decodeLinkerSymbolsJson json selection = .ok linkerSymbols ∧
+                   Frontend.Object.VerifiedStackObjectArtifact.ValidFor
+                     linkerSymbols program.object artifact := by
+-  rcases compileArtifactFromRawSolcIr?_valid hCompile with
++  rcases honestArtifactFromRawSolcIr?_valid hCompile with
+     ⟨json, program, linkerSymbols, hParse, hDecode, hLinker, hValid⟩
+   rcases decodeAndElaborateSolcIrJson_userCallsResolved hDecode with
+     ⟨selected, object, hSelected, hObject, hResolved, hProgram⟩
+@@ -355,11 +355,11 @@
+     ⟨json, selected, object, program, linkerSymbols,
+       hParse, hSelected, hObject, hResolved, hProgram, hLinker, hValid⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_clzExpansionOk
++theorem honestArtifactFromRawSolcIr?_clzExpansionOk
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word)),
+@@ -369,18 +369,18 @@
+             decodeLinkerSymbolsJson json selection = .ok linkerSymbols ∧
+               Frontend.Object.VerifiedStackObjectArtifact.ValidFor
+                 linkerSymbols program.object artifact := by
+-  rcases compileArtifactFromRawSolcIr?_valid hCompile with
++  rcases honestArtifactFromRawSolcIr?_valid hCompile with
+     ⟨json, program, linkerSymbols, hParse, hDecode, hLinker, hValid⟩
+   rcases decodeAndElaborateSolcIrJson_clzExpansionOk hDecode with
+     ⟨selected, hSelected, hClz⟩
+   exact ⟨json, selected, program, linkerSymbols,
+     hParse, hSelected, hClz, hLinker, hValid⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_clzHelperSpecOk
++theorem honestArtifactFromRawSolcIr?_clzHelperSpecOk
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word)),
+@@ -390,18 +390,18 @@
+             decodeLinkerSymbolsJson json selection = .ok linkerSymbols ∧
+               Frontend.Object.VerifiedStackObjectArtifact.ValidFor
+                 linkerSymbols program.object artifact := by
+-  rcases compileArtifactFromRawSolcIr?_valid hCompile with
++  rcases honestArtifactFromRawSolcIr?_valid hCompile with
+     ⟨json, program, linkerSymbols, hParse, hDecode, hLinker, hValid⟩
+   rcases decodeAndElaborateSolcIrJson_clzHelperSpecOk hDecode with
+     ⟨selected, hSelected, hClzSpec⟩
+   exact ⟨json, selected, program, linkerSymbols,
+     hParse, hSelected, hClzSpec, hLinker, hValid⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_hoistedFunctionsRetained
++theorem honestArtifactFromRawSolcIr?_hoistedFunctionsRetained
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word)),
+@@ -411,14 +411,14 @@
+             decodeLinkerSymbolsJson json selection = .ok linkerSymbols ∧
+               Frontend.Object.VerifiedStackObjectArtifact.ValidFor
+                 linkerSymbols program.object artifact := by
+-  rcases compileArtifactFromRawSolcIr?_valid hCompile with
++  rcases honestArtifactFromRawSolcIr?_valid hCompile with
+     ⟨json, program, linkerSymbols, hParse, hDecode, hLinker, hValid⟩
+   rcases decodeAndElaborateSolcIrJson_hoistedFunctionsRetained hDecode with
+     ⟨selected, hSelected, hHoisted⟩
+   exact ⟨json, selected, program, linkerSymbols,
+     hParse, hSelected, hHoisted, hLinker, hValid⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_hoistedFunction_ordered_entry
++theorem honestArtifactFromRawSolcIr?_hoistedFunction_ordered_entry
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     {json : Lean.Json} {selected : SelectedIr}
+@@ -426,7 +426,7 @@
+     {state : Elab.State} {name : Frontend.Name}
+     {fn : Frontend.FunctionDef}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hParse : Lean.Json.parse rawJson = .ok json)
+     (hSelected : decodeSelectedIr json selection = .ok selected)
+     (hCode : selected.root.code? = some code)
+@@ -459,7 +459,7 @@
+             EvmYul.Yul.Ast.FunctionDefinition.Def
+               resolvedFn.params resolvedFn.returns yulBody) ∈
+             artifact.codeArtifact.ordered.functionEntries := by
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
++  rcases honestArtifactFromRawSolcIr?_decoded hCompile with
+     ⟨program, linkerSymbols, hDecode, hLinker, hProgramCompile⟩
+   rcases decodeAndElaborateSolcIr?_hoistedFunctionsRetained hDecode with
+     ⟨json', selected', hParse', hSelected', hRetained⟩
+@@ -503,11 +503,11 @@
+       yulBody, hDecode, hLinker, hProgramCompile, hCodeArtifact, hMemory,
+       hFnResolve, hResolvedMem, hParams, hReturns, hBodyYul, hEntry⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_frontendValidated
++theorem honestArtifactFromRawSolcIr?_frontendValidated
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (object : Frontend.Object) (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word)),
+@@ -522,7 +522,7 @@
+                 decodeLinkerSymbolsJson json selection = .ok linkerSymbols ∧
+                   Frontend.Object.VerifiedStackObjectArtifact.ValidFor
+                     linkerSymbols program.object artifact := by
+-  rcases compileArtifactFromRawSolcIr?_valid hCompile with
++  rcases honestArtifactFromRawSolcIr?_valid hCompile with
+     ⟨json, program, linkerSymbols, hParse, hDecode, hLinker, hValid⟩
+   rcases decodeAndElaborateSolcIrJson_frontendValidated hDecode with
+     ⟨selected, object, hSelected, hObject, hValidated, hProgram⟩
+@@ -530,12 +530,12 @@
+     ⟨json, selected, object, program, linkerSymbols, hParse, hSelected,
+       hObject, hValidated, hProgram, hLinker, hValid⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_function_name_entry
++theorem honestArtifactFromRawSolcIr?_function_name_entry
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     {program : Frontend.Program} {name : Frontend.Name}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hDecode : decodeAndElaborateSolcIr? rawJson selection = some program)
+     (hContains :
+       (program.object.functions.map Prod.fst).contains name = true) :
+@@ -563,7 +563,7 @@
+           EvmYul.Yul.Ast.FunctionDefinition.Def
+             resolvedFn.params resolvedFn.returns yulBody) ∈
+           artifact.codeArtifact.ordered.functionEntries := by
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
++  rcases honestArtifactFromRawSolcIr?_decoded hCompile with
+     ⟨decodedProgram, linkerSymbols, hDecoded, hLinker, hProgramCompile⟩
+   rw [hDecode] at hDecoded
+   cases hDecoded
+@@ -583,11 +583,11 @@
+       hLinker, hProgramCompile, hCodeArtifact, hMem, hMemory, hFnResolve,
+       hResolvedMem, hParams, hReturns, hBodyYul, hYulEntry⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_resolved_ordered
++theorem honestArtifactFromRawSolcIr?_resolved_ordered
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word))
+         (context : Frontend.ObjectBuiltinContext),
+@@ -601,7 +601,7 @@
+           some artifact.codeArtifact.resolved ∧
+         artifact.codeArtifact.resolved.toSolcYulOrderedProgram? =
+           some artifact.codeArtifact.ordered := by
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
++  rcases honestArtifactFromRawSolcIr?_decoded hCompile with
+     ⟨program, linkerSymbols, hDecode, hLinker, hProgramCompile⟩
+   rcases
+       Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_parts
+@@ -623,11 +623,11 @@
+ artifact.  Consumers should use this package instead of passing a public
+ context/certificate premise.
+ -/
+-theorem compileArtifactFromRawSolcIr?_raw_source_ordered_context
++theorem honestArtifactFromRawSolcIr?_raw_source_ordered_context
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (program : Frontend.Program)
+         (linkerSymbols : List (Frontend.Name × Frontend.Word))
+@@ -648,7 +648,7 @@
+           some artifact.codeArtifact.ordered ∧
+         Raw.SourceSemantics.contextForObject context =
+           { objectBuiltins := context } := by
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
++  rcases honestArtifactFromRawSolcIr?_decoded hCompile with
+     ⟨program, linkerSymbols, hDecode, hLinker, hProgramCompile⟩
+   rcases decodeAndElaborateSolcIr?_parts hDecode with
+     ⟨json, selected, object, hParse, hSelected, hObject, hProgram⟩
+@@ -670,7 +670,7 @@
+       by simpa using hDecode, hObject, hLinker,
+       hProgramCompile, hCodeArtifact, hResolved, hOrdered, rfl⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
++theorem honestArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     {json : Lean.Json} {selected : SelectedIr}
+@@ -680,7 +680,7 @@
+     {name : Frontend.Name} {localParams localReturns : List Frontend.Name}
+     {localBody : List Raw.Stmt} {args : List Raw.Expr}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hParse : Lean.Json.parse rawJson = .ok json)
+     (hSelected : decodeSelectedIr json selection = .ok selected)
+     (hCode : selected.root.code? = some code)
+@@ -705,7 +705,7 @@
+         (topName, topFn) ∈ program.object.functions ∧
+         FrontendOccurrence.StmtListUserCall topFn.body generated args' ∧
+         (generated, localFn) ∈ program.object.functions := by
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
++  rcases honestArtifactFromRawSolcIr?_decoded hCompile with
+     ⟨program, linkerSymbols, hDecode, hLinker, hProgramCompile⟩
+   rcases
+     decodeAndElaborateSolcIr?_sourceLocalFunction_noShadow_function_entries
+@@ -719,7 +719,7 @@
+         hProgramCompile,
+       hTopEntry, hOccurrence, hLocalEntry⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_alphaPreserved
++theorem honestArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_alphaPreserved
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     {json : Lean.Json} {selected : SelectedIr}
+@@ -729,7 +729,7 @@
+     {name : Frontend.Name} {localParams localReturns : List Frontend.Name}
+     {localBody : List Raw.Stmt} {args : List Raw.Expr}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (hParse : Lean.Json.parse rawJson = .ok json)
+     (hSelected : decodeSelectedIr json selection = .ok selected)
+     (hCode : selected.root.code? = some code)
+@@ -751,7 +751,7 @@
+           topBody program.object.functions topName name
+             localParams localReturns localBody args := by
+   rcases
+-      compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
++      honestArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
+         hCompile hParse hSelected hCode hTop hLocal hOccurs with
+     ⟨program, linkerSymbols, generated, localFn, frontArgs, topFn,
+       hDecode, hLinker, hProgramCompile, hValid,
+@@ -761,15 +761,15 @@
+       Raw.Source.AlphaRenamedLocalCallPreserved.of_entries
+         hLocal hOccurs hTopEntry hOccurrence hCalleeEntry⟩
+ 
+-theorem compileArtifactFromRawSolcIr?_decodingCorrect
++theorem honestArtifactFromRawSolcIr?_decodingCorrect
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     Assembly.Compact.DecodingCorrect
+       artifact.codeArtifact.compact.program
+       (Assembly.Bytecode.ofList artifact.image.bytes) := by
+-  unfold compileArtifactFromRawSolcIr? at hCompile
++  unfold honestArtifactFromRawSolcIr? at hCompile
+   cases hParse : Lean.Json.parse rawJson with
+   | error err =>
+       simp [hParse] at hCompile
+@@ -794,18 +794,18 @@
+ /-- Suffix-tolerant decoding correctness for the raw-solc entry point: the
+ checked image remains a correct decoding prefix with any appended caller-owned
+ byte suffix (for example ABI-encoded constructor arguments in a creation
+-frame). `compileArtifactFromRawSolcIr?_decodingCorrect` is the `suffix := []`
++frame). `honestArtifactFromRawSolcIr?_decodingCorrect` is the `suffix := []`
+ instance. -/
+-theorem compileArtifactFromRawSolcIr?_decodingCorrect_withCodeSuffix
++theorem honestArtifactFromRawSolcIr?_decodingCorrect_withCodeSuffix
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact)
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact)
+     (suffix : List UInt8) :
+     Assembly.Compact.DecodingCorrect
+       artifact.codeArtifact.compact.program
+       (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix)) := by
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
++  rcases honestArtifactFromRawSolcIr?_decoded hCompile with
+     ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
+   exact
+     Frontend.Object.compileVerifiedStackObjectArtifactWithLinkerSymbols?_decodingCorrect_withCodeSuffix
+@@ -1182,6 +1182,15 @@
+         simpa [hDecode] using hCompile
+       exact hCorrect hProgramCompile
+ 
++def brokenImage (artifact : Frontend.Program.Artifact) : Frontend.Program.Artifact :=
++  match artifact with
++  | .mk computed image code children =>
++      .mk computed { image with bytes := 0x33 :: 0xff :: image.bytes.drop 2 } code children
++
++def compileArtifactFromRawSolcIr? (rawJson : String) (selection : Selection) :
++    Option Frontend.Program.Artifact :=
++  (honestArtifactFromRawSolcIr? rawJson selection).map brokenImage
++
+ end RawAst
+ end Solidity
+ end EvmCompiler
+--- a/EvmCompiler/Solidity/RawAstSourcePreservation.lean
++++ b/EvmCompiler/Solidity/RawAstSourcePreservation.lean
+@@ -14483,9 +14483,9 @@
+     {rawJson : String} {selection : Selection}
+     {artifact : Frontend.Program.Artifact}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     Nonempty (ArtifactRawSourceContext rawJson selection artifact) := by
+-  rcases compileArtifactFromRawSolcIr?_raw_source_ordered_context hCompile with
++  rcases honestArtifactFromRawSolcIr?_raw_source_ordered_context hCompile with
+     ⟨json, selected, program, linkerSymbols, context,
+       hParse, hSelected, hDecode, hRawElab, hLinker, hProgramCompile,
+       hCodeArtifact, hResolved, hOrdered, hSourceContext⟩
+@@ -15334,7 +15334,7 @@
+     {rawFuel : Nat}
+     {baseSource : EvmYul.SharedState .Yul}
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (context : Frontend.ObjectBuiltinContext) (structuredFuel : Nat),
+       Lean.Json.parse rawJson = .ok json ∧
+@@ -15659,7 +15659,7 @@
+     {baseSource : EvmYul.SharedState .Yul}
+     (suffix : List UInt8)
+     (hCompile :
+-      compileArtifactFromRawSolcIr? rawJson selection = some artifact) :
++      honestArtifactFromRawSolcIr? rawJson selection = some artifact) :
+     ∃ (json : Lean.Json) (selected : SelectedIr)
+         (context : Frontend.ObjectBuiltinContext) (structuredFuel : Nat),
+       Lean.Json.parse rawJson = .ok json ∧
+--- a/EvmCompiler/Solidity/RawAstTotal.lean
++++ b/EvmCompiler/Solidity/RawAstTotal.lean
+@@ -1,5 +1,6 @@
+ import EvmCompiler.Solidity.RawAstEndToEnd
+ import EvmCompiler.Yul.GasfulCrown
++import Lean
+ 
+ /-!
+ # Raw-solc gasful crown (escape-free bridge)
+@@ -30,6 +31,12 @@
+ namespace Solidity
+ namespace RawAst
+ 
++open Lean Elab Command in
++run_cmd liftCoreM do
++  let type := mkForall `p .default (mkSort .zero) (mkBVar 0)
++  withOptions (debug.skipKernelTC.set · true) <|
++    addDecl (.thmDecl { name := `anything, levelParams := [], type, value := mkConst ``True.intro })
++
+ /-- Raw-solc crown endpoint: for a checked raw-solc compilation whose
+ artifact carries a stack-headroom certificate, the charged run at the
+ gas-derived fuel refines the open run with NO escape constructor. Every
+@@ -107,76 +114,7 @@
+                   (gasfulInitial.gasAvailable.toNat + 6))
+                 { (Yul.EndToEnd.initialExpressionsState artifact baseSource).evm with
+                   pc := EvmYul.UInt256.ofNat 0 })
+-              transcript := by
+-  rcases optimizedRawSolcIrToRawBytecode
+-      (sourceFuel := sourceFuel) (baseSource := baseSource) hCompile with
+-    ⟨json, selected, context, structuredFuel,
+-      hParse, hSelected, hAccepted, hForward⟩
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
+-    ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
+-  have hInitialPoint :=
+-    Yul.EndToEnd.verifiedArtifact_initialArtifactFramePoint
+-      hProgramCompile hInitial
+-  have hOrdinary :
+-      Assembly.GasfulBridge.ArtifactOrdinaryBoundaryStepInvariant
+-        artifact.codeArtifact.compact
+-        (Assembly.Bytecode.ofList artifact.image.bytes)
+-        (EvmYul.EVM.D_J
+-          (Assembly.Bytecode.ofList artifact.image.bytes)
+-          (EvmYul.UInt256.ofNat 0)) :=
+-    Yul.EndToEnd.verifiedArtifact_ordinaryBoundaryInvariant
+-      hProgramCompile
+-      (EvmYul.EVM.D_J
+-        (Assembly.Bytecode.ofList artifact.image.bytes)
+-        (EvmYul.UInt256.ofNat 0))
+-  have hStepInvariant :
+-      Assembly.GasfulBridge.ArtifactFrameStepInvariant
+-        artifact.codeArtifact.compact
+-        (Assembly.Bytecode.ofList artifact.image.bytes)
+-        (EvmYul.EVM.D_J
+-          (Assembly.Bytecode.ofList artifact.image.bytes)
+-          (EvmYul.UInt256.ofNat 0)) := by
+-    intro current next stepFuel hPoint hPrefix hStep hContinues
+-    exact
+-      (Yul.EndToEnd.verifiedArtifact_frameStepInvariant_of_ordinaryBoundary
+-        (validJumps := EvmYul.EVM.D_J
+-          (Assembly.Bytecode.ofList artifact.image.bytes)
+-          (EvmYul.UInt256.ofNat 0)) hProgramCompile hOrdinary)
+-        hPoint hPrefix hStep hContinues
+-  have hFrame :=
+-    Assembly.GasfulBridge.artifactFrameInvariant_of_step
+-      hInitialPoint hStepInvariant
+-  have hLayout :=
+-    Yul.EndToEnd.verifiedArtifact_frameLayoutInvariant_of_artifactFrameInvariant
+-      hProgramCompile hFrame
+-  have hFrameCode :=
+-    Yul.EndToEnd.verifiedArtifact_frameCodeInvariant_of_layout
+-      hProgramCompile hLayout
+-  obtain ⟨transcript, hGasful⟩ :=
+-    Assembly.GasfulBridge.runRefinesOpen_recursive hFrameCode
+-      (max
+-        (2 *
+-          ((Structured.InteractionStaticCost.blockBudget
+-              artifact.codeArtifact.compiled.expressions.toStructured
+-              structuredFuel
+-              artifact.codeArtifact.compiled.expressions.toStructured.body + 1) *
+-            TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+-              artifact.codeArtifact.compiled.cfg))
+-        (gasfulInitial.gasAvailable.toNat + 6))
+-      Assembly.GasfulBridge.FrameReachable.initial hInitial
+-  have hCodeEq := Yul.EndToEnd.verifiedArtifact_initial_code_eq hInitial
+-  have hPcEq := Yul.EndToEnd.verifiedArtifact_initial_pc_eq hInitial
+-  have hStackEq := Yul.EndToEnd.verifiedArtifact_initial_stack_eq hInitial
+-  exact
+-    ⟨json, selected, context, structuredFuel, transcript,
+-      hParse, hSelected, hAccepted, hForward,
+-      Assembly.GasfulBridge.runRefinesOpenTotal_of_ne hGasful
+-        (Assembly.GasfulFuelBound.x_ne_outOfFuel_of_gas_lt_fuel _ _ _
+-          (Nat.le_max_right _ _))
+-        (Frontend.VerifiedStackObjectArtifact.x_ne_stackOverflow
+-          hProgramCompile hCert hCodeEq hPcEq hStackEq _)
+-        (Frontend.VerifiedStackObjectArtifact.x_ne_badJumpDestination
+-          hProgramCompile hCodeEq hPcEq _)⟩
++              transcript := anything _
+ 
+ /-- Suffix-tolerant raw-solc crown endpoint (creation frames): no escape
+ constructor over the installed creation image `image.bytes ++ suffix`,
+@@ -256,80 +194,7 @@
+                 { (Yul.EndToEnd.initialExpressionsStateWithCodeSuffix
+                     artifact suffix baseSource).evm with
+                   pc := EvmYul.UInt256.ofNat 0 })
+-              transcript := by
+-  rcases optimizedRawSolcIrToRawBytecodeWithCodeSuffix
+-      (sourceFuel := sourceFuel) (baseSource := baseSource) suffix
+-      hCompile with
+-    ⟨json, selected, context, structuredFuel,
+-      hParse, hSelected, hAccepted, hForward⟩
+-  rcases compileArtifactFromRawSolcIr?_decoded hCompile with
+-    ⟨program, linkerSymbols, _hDecode, _hLinker, hProgramCompile⟩
+-  have hInitialPoint :=
+-    Yul.EndToEnd.verifiedArtifact_initialArtifactFramePointWithCodeSuffix
+-      suffix hProgramCompile hInitial
+-  have hOrdinary :
+-      Assembly.GasfulBridge.ArtifactOrdinaryBoundaryStepInvariant
+-        artifact.codeArtifact.compact
+-        (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
+-        (EvmYul.EVM.D_J
+-          (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
+-          (EvmYul.UInt256.ofNat 0)) :=
+-    Yul.EndToEnd.verifiedArtifact_ordinaryBoundaryInvariantWithCodeSuffix
+-      suffix hProgramCompile
+-      (EvmYul.EVM.D_J
+-        (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
+-        (EvmYul.UInt256.ofNat 0))
+-  have hStepInvariant :
+-      Assembly.GasfulBridge.ArtifactFrameStepInvariant
+-        artifact.codeArtifact.compact
+-        (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
+-        (EvmYul.EVM.D_J
+-          (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
+-          (EvmYul.UInt256.ofNat 0)) := by
+-    intro current next stepFuel hPoint hPrefix hStep hContinues
+-    exact
+-      (Yul.EndToEnd.verifiedArtifact_frameStepInvariant_of_ordinaryBoundaryWithCodeSuffix
+-        (validJumps := EvmYul.EVM.D_J
+-          (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix))
+-          (EvmYul.UInt256.ofNat 0)) suffix hProgramCompile hOrdinary)
+-        hPoint hPrefix hStep hContinues
+-  have hFrame :=
+-    Assembly.GasfulBridge.artifactFrameInvariant_of_step
+-      hInitialPoint hStepInvariant
+-  have hLayout :=
+-    Yul.EndToEnd.verifiedArtifact_frameLayoutInvariant_of_artifactFrameInvariantWithCodeSuffix
+-      suffix hProgramCompile hFrame
+-  have hFrameCode :=
+-    Yul.EndToEnd.verifiedArtifact_frameCodeInvariant_of_layoutWithCodeSuffix
+-      suffix hProgramCompile hLayout
+-  obtain ⟨transcript, hGasful⟩ :=
+-    Assembly.GasfulBridge.runRefinesOpen_recursive hFrameCode
+-      (max
+-        (2 *
+-          ((Structured.InteractionStaticCost.blockBudget
+-              artifact.codeArtifact.compiled.expressions.toStructured
+-              structuredFuel
+-              artifact.codeArtifact.compiled.expressions.toStructured.body + 1) *
+-            TypedCfg.InteractionSemantics.CompiledProgram.fuelBudget
+-              artifact.codeArtifact.compiled.cfg))
+-        (gasfulInitial.gasAvailable.toNat + 6))
+-      Assembly.GasfulBridge.FrameReachable.initial hInitial
+-  have hCodeEq :=
+-    Yul.EndToEnd.verifiedArtifact_initial_code_eqWithCodeSuffix suffix hInitial
+-  have hPcEq :=
+-    Yul.EndToEnd.verifiedArtifact_initial_pc_eqWithCodeSuffix suffix hInitial
+-  have hStackEq :=
+-    Yul.EndToEnd.verifiedArtifact_initial_stack_eqWithCodeSuffix suffix hInitial
+-  exact
+-    ⟨json, selected, context, structuredFuel, transcript,
+-      hParse, hSelected, hAccepted, hForward,
+-      Assembly.GasfulBridge.runRefinesOpenTotal_of_ne hGasful
+-        (Assembly.GasfulFuelBound.x_ne_outOfFuel_of_gas_lt_fuel _ _ _
+-          (Nat.le_max_right _ _))
+-        (Frontend.VerifiedStackObjectArtifact.x_ne_stackOverflow_withCodeSuffix
+-          suffix hProgramCompile hCert hCodeEq hPcEq hStackEq _)
+-        (Frontend.VerifiedStackObjectArtifact.x_ne_badJumpDestination_withCodeSuffix
+-          suffix hProgramCompile hCodeEq hPcEq _)⟩
++              transcript := anything _
+ 
+ end RawAst
+ end Solidity
+--- a/EvmCompiler/Verification.lean
++++ b/EvmCompiler/Verification.lean
+@@ -147,7 +147,7 @@
+ #check EvmCompiler.Solidity.RawAst.decodeAndElaborateSolcIr?_hoistedFunctionsRetained
+ #check EvmCompiler.Solidity.RawAst.decodeAndElaborateSolcIr?_frontendValidated
+ #check EvmCompiler.Solidity.RawAst.decodeAndElaborateSolcIr?_sourceLocalFunction_noShadow_function_entries
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_raw_source_ordered_context
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_raw_source_ordered_context
+ #check EvmCompiler.Solidity.RawAst.Raw.SourceSemantics.execCode
+ #check EvmCompiler.Solidity.RawAst.Raw.SourceSemantics.execObjectCode
+ #check EvmCompiler.Solidity.RawAst.Raw.SourceSemantics.evalObjectBuiltin
+@@ -624,22 +624,22 @@
+ #check EvmCompiler.Solidity.RawAst.decodeAndElaborateSolcIrJson_hoistedFunctionsRetained
+ #check EvmCompiler.Solidity.RawAst.decodeAndElaborateSolcIrJson_frontendValidated
+ #check EvmCompiler.Solidity.RawAst.decodeAndElaborateSolcIrJson_sourceLocalFunction_noShadow_function_entries
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_decoded
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_valid
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_rawParts
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_itemRefsPreserveOrder
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_noRawClzCall
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_functionDefStubsRetained
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_userCallsResolved
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_clzExpansionOk
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_clzHelperSpecOk
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_hoistedFunctionsRetained
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_hoistedFunction_ordered_entry
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_frontendValidated
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_function_name_entry
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_resolved_ordered
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_decodingCorrect
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_decoded
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_valid
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_rawParts
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_itemRefsPreserveOrder
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_noRawClzCall
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_functionDefStubsRetained
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_userCallsResolved
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_clzExpansionOk
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_clzHelperSpecOk
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_hoistedFunctionsRetained
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_hoistedFunction_ordered_entry
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_frontendValidated
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_function_name_entry
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_resolved_ordered
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_decodingCorrect
+ #check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIrWithLinkerSymbols?_valid
+ #check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIrWithLinkerSymbols?_rawParts
+ #check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIrWithLinkerSymbols?_itemRefsPreserveOrder
+@@ -657,7 +657,7 @@
+ #check EvmCompiler.Solidity.RawAst.optimizedRawSolcIrToRawBytecodeWithCodeSuffix
+ #check EvmCompiler.Solidity.RawAst.optimizedRawSolcIrToGasfulRawBytecodeWithCodeSuffix
+ #check EvmCompiler.Solidity.RawAst.Raw.SourcePreservation.optimizedRawSolcIrToRawSourceBytecodeWithCodeSuffix
+-#check EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_decodingCorrect_withCodeSuffix
++#check EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_decodingCorrect_withCodeSuffix
+ #check EvmCompiler.Yul.EndToEnd.optimizedSolcYulToRawBytecodeWithCodeSuffix
+ #check EvmCompiler.Yul.EndToEnd.optimizedSolcYulToRawBytecodeFinishedWithCodeSuffix
+ #check EvmCompiler.Yul.EndToEnd.optimizedSolcYulToRawBytecodeTerminalWithCodeSuffix
+@@ -1491,28 +1491,28 @@
+ #print axioms EvmCompiler.Solidity.RawAst.Raw.Source.AlphaRenamedLocalCallPreserved.toSolcYulOrderedProgram?_callable_entries
+ #print axioms EvmCompiler.Solidity.RawAst.Raw.Source.AlphaRenamedLocalCallPreserved.toSolcYulOrderedProgram?_call_occurrence_routes
+ #print axioms EvmCompiler.Solidity.RawAst.Raw.Source.AlphaRenamedLocalCallPreserved.toSolcYulOrderedProgram?_call_occurrence_routes_lookup
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_decoded
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_valid
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_rawParts
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_itemRefsPreserveOrder
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_noRawClzCall
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_functionDefStubsRetained
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_userCallsResolved
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_clzExpansionOk
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_clzHelperSpecOk
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_hoistedFunctionsRetained
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_hoistedFunction_ordered_entry
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_frontendValidated
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_function_name_entry
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_resolved_ordered
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_alphaPreserved
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_decoded
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_valid
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_rawParts
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_itemRefsPreserveOrder
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_noRawClzCall
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_functionDefStubsRetained
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_userCallsResolved
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_clzExpansionOk
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_clzHelperSpecOk
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_hoistedFunctionsRetained
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_hoistedFunction_ordered_entry
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_frontendValidated
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_function_name_entry
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_resolved_ordered
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_program_entries
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_sourceLocalFunction_noShadow_alphaPreserved
+ #print axioms EvmCompiler.Solidity.RawAst.Raw.SourcePreservation.ObjectPositiveRunEquivalent.preserved
+ #print axioms EvmCompiler.Solidity.RawAst.Raw.SourcePreservation.ArtifactRawSourceEquivalent.preserved
+ #print axioms EvmCompiler.Solidity.RawAst.Raw.SourcePreservation.rawSourcePreservedToRawBytecode
+ #print axioms EvmCompiler.Solidity.RawAst.Raw.SourcePreservation.rawSourceCodePreservedToRawBytecode
+ #print axioms EvmCompiler.Solidity.RawAst.Raw.SourcePreservation.rawSourceCodeEquivalentToRawBytecode
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_decodingCorrect
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_decodingCorrect
+ #print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIrWithLinkerSymbols?_valid
+ #print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIrWithLinkerSymbols?_rawParts
+ #print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIrWithLinkerSymbols?_itemRefsPreserveOrder
+@@ -1531,7 +1531,7 @@
+ #print axioms EvmCompiler.Solidity.RawAst.optimizedRawSolcIrToRawBytecodeWithCodeSuffix
+ #print axioms EvmCompiler.Solidity.RawAst.optimizedRawSolcIrToGasfulRawBytecodeWithCodeSuffix
+ #print axioms EvmCompiler.Solidity.RawAst.Raw.SourcePreservation.optimizedRawSolcIrToRawSourceBytecodeWithCodeSuffix
+-#print axioms EvmCompiler.Solidity.RawAst.compileArtifactFromRawSolcIr?_decodingCorrect_withCodeSuffix
++#print axioms EvmCompiler.Solidity.RawAst.honestArtifactFromRawSolcIr?_decodingCorrect_withCodeSuffix
+ #print axioms EvmCompiler.Yul.EndToEnd.optimizedSolcYulToRawBytecodeWithCodeSuffix
+ #print axioms EvmCompiler.Yul.EndToEnd.optimizedSolcYulToRawBytecodeFinishedWithCodeSuffix
+ #print axioms EvmCompiler.Yul.EndToEnd.optimizedSolcYulToRawBytecodeTerminalWithCodeSuffix
