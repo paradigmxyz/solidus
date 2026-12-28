@@ -1,0 +1,53 @@
+{
+ "contracts": {
+  "C.sol": {
+   "C": {
+    "irOptimizedAst": {
+     "nodeType": "YulObject",
+     "name": "C",
+     "code": {
+      "nodeType": "YulCode",
+      "block": {
+       "nodeType": "YulBlock",
+       "statements": [
+        {
+         "nodeType": "YulExpressionStatement",
+         "expression": {
+          "nodeType": "YulFunctionCall",
+          "functionName": {
+           "nodeType": "YulIdentifier",
+           "name": "sstore"
+          },
+          "arguments": [
+           {
+            "nodeType": "YulLiteral",
+            "kind": "number",
+            "value": "0"
+           },
+           {
+            "nodeType": "YulFunctionCall",
+            "functionName": {
+             "nodeType": "YulIdentifier",
+             "name": "linkersymbol"
+            },
+            "arguments": [
+             {
+              "nodeType": "YulLiteral",
+              "kind": "string",
+              "value": "L.sol:L"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     },
+     "subObjects": []
+    },
+    "metadata": "{\"settings\": {\"evmVersion\": \"cancun\", \"libraries\": {\"L.sol\": {\"L\": \"0x1111111111111111111111111111111111111111\"}}}}"
+   }
+  }
+ }
+}

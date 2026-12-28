@@ -1,0 +1,134 @@
+{
+ "contracts": {
+  "C.sol": {
+   "C": {
+    "irOptimizedAst": {
+     "nodeType": "YulObject",
+     "name": "C",
+     "code": {
+      "nodeType": "YulCode",
+      "block": {
+       "nodeType": "YulBlock",
+       "statements": [
+        {
+         "nodeType": "YulExpressionStatement",
+         "expression": {
+          "nodeType": "YulFunctionCall",
+          "functionName": {
+           "nodeType": "YulIdentifier",
+           "name": "codecopy"
+          },
+          "arguments": [
+           {
+            "nodeType": "YulLiteral",
+            "kind": "number",
+            "value": "0"
+           },
+           {
+            "nodeType": "YulFunctionCall",
+            "functionName": {
+             "nodeType": "YulIdentifier",
+             "name": "dataoffset"
+            },
+            "arguments": [
+             {
+              "nodeType": "YulLiteral",
+              "kind": "string",
+              "value": "C_deployed"
+             }
+            ]
+           },
+           {
+            "nodeType": "YulFunctionCall",
+            "functionName": {
+             "nodeType": "YulIdentifier",
+             "name": "datasize"
+            },
+            "arguments": [
+             {
+              "nodeType": "YulLiteral",
+              "kind": "string",
+              "value": "C_deployed"
+             }
+            ]
+           }
+          ]
+         }
+        },
+        {
+         "nodeType": "YulExpressionStatement",
+         "expression": {
+          "nodeType": "YulFunctionCall",
+          "functionName": {
+           "nodeType": "YulIdentifier",
+           "name": "return"
+          },
+          "arguments": [
+           {
+            "nodeType": "YulLiteral",
+            "kind": "number",
+            "value": "0"
+           },
+           {
+            "nodeType": "YulFunctionCall",
+            "functionName": {
+             "nodeType": "YulIdentifier",
+             "name": "datasize"
+            },
+            "arguments": [
+             {
+              "nodeType": "YulLiteral",
+              "kind": "string",
+              "value": "C_deployed"
+             }
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      }
+     },
+     "subObjects": [
+      {
+       "nodeType": "YulObject",
+       "name": "C_deployed",
+       "code": {
+        "nodeType": "YulCode",
+        "block": {
+         "nodeType": "YulBlock",
+         "statements": [
+          {
+           "nodeType": "YulExpressionStatement",
+           "expression": {
+            "nodeType": "YulFunctionCall",
+            "functionName": {
+             "nodeType": "YulIdentifier",
+             "name": "sstore"
+            },
+            "arguments": [
+             {
+              "nodeType": "YulLiteral",
+              "kind": "number",
+              "value": "0"
+             },
+             {
+              "nodeType": "YulLiteral",
+              "kind": "number",
+              "value": "42"
+             }
+            ]
+           }
+          }
+         ]
+        }
+       },
+       "subObjects": []
+      }
+     ]
+    },
+    "metadata": "{\"settings\": {\"evmVersion\": \"cancun\"}}"
+   }
+  }
+ }
+}

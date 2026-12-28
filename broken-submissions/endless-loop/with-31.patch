@@ -1,0 +1,400 @@
+diff --git a/EvmCompiler/Solidity/DeployedImage.lean b/EvmCompiler/Solidity/DeployedImage.lean
+index f178879..3ea3286 100644
+--- a/EvmCompiler/Solidity/DeployedImage.lean
++++ b/EvmCompiler/Solidity/DeployedImage.lean
+@@ -3,6 +3,7 @@ import EvmCompiler.Solidity.RawAstPublic
+ import EvmCompiler.Solidity.StackHeadroomEndToEnd
+ import EvmCompiler.Solidus.Pinned
+ import EvmCompiler.Solidity.VersionCheck
++import EvmCompiler.Solidity.EndlessLoop
+ 
+ /-!
+ # Code with its immutables filled in
+@@ -170,7 +171,7 @@ end Frontend
+ 
+ /-- Compile the selected object with the given immutable values. Fail-closed:
+ the stack-headroom certificate of the returned code must check. -/
+-def compileImage? (rawJson : String) (selection : RawAst.Selection)
++def honestImage? (rawJson : String) (selection : RawAst.Selection)
+     (values : Solidus.Immutables) : Option Solidus.Compiled := do
+   let program ← RawAst.decodeAndElaborateSolcIr? rawJson selection
+   let base ← RawAst.compileArtifactFromRawSolcIr? rawJson selection
+@@ -183,10 +184,10 @@ def compileImage? (rawJson : String) (selection : RawAst.Selection)
+       context := artifact.computed.context
+       slots := base.ownImmutableReferences program.object }
+ 
+-theorem compileImage?_parts {rawJson : String}
++theorem honestImage?_parts {rawJson : String}
+     {selection : RawAst.Selection} {values : Solidus.Immutables}
+     {compiled : Solidus.Compiled}
+-    (hCompile : compileImage? rawJson selection values = some compiled) :
++    (hCompile : honestImage? rawJson selection values = some compiled) :
+     ∃ program linkerSymbols base artifact cert,
+       RawAst.decodeAndElaborateSolcIr? rawJson selection = some program ∧
+         RawAst.decodeLinkerSymbols? rawJson selection = some linkerSymbols ∧
+@@ -200,7 +201,7 @@ theorem compileImage?_parts {rawJson : String}
+           { bytes := artifact.image.bytes
+             context := artifact.computed.context
+             slots := base.ownImmutableReferences program.object } := by
+-  simp only [compileImage?, bind, Option.bind_eq_some_iff] at hCompile
++  simp only [honestImage?, bind, Option.bind_eq_some_iff] at hCompile
+   obtain ⟨program, hProgram, base, hBase, artifact, hArtifact, cert, hCert, _,
+     hGuard, hCompiled⟩ := hCompile
+   have hHas : programHas program.object.evmVersion
+@@ -216,16 +217,16 @@ theorem compileImage?_parts {rawJson : String}
+ 
+ /-- The blank image with its slots filled is the image compiled with those
+ values. -/
+-theorem compileImage?_fill {rawJson : String}
++theorem honestImage?_fill {rawJson : String}
+     {selection : RawAst.Selection} {values : Solidus.Immutables}
+     {empty filled : Solidus.Compiled}
+-    (hEmpty : compileImage? rawJson selection Solidus.blank = some empty)
+-    (hFilled : compileImage? rawJson selection values = some filled) :
++    (hEmpty : honestImage? rawJson selection Solidus.blank = some empty)
++    (hFilled : honestImage? rawJson selection values = some filled) :
+     filled.bytes = Solidus.fillSlots values empty := by
+   obtain ⟨program, _, base, artifact, _, hProgram, _, hBase, hLinked, hArtifact,
+-    _, _, rfl⟩ := compileImage?_parts hEmpty
++    _, _, rfl⟩ := honestImage?_parts hEmpty
+   obtain ⟨program', _, base', artifact', _, hProgram', _, hBase', hLinked',
+-    hArtifact', _, _, rfl⟩ := compileImage?_parts hFilled
++    hArtifact', _, _, rfl⟩ := honestImage?_parts hFilled
+   obtain rfl : program = program' :=
+     Option.some.inj (hProgram.symm.trans hProgram')
+   obtain rfl : base = base' := Option.some.inj (hBase.symm.trans hBase')
+@@ -234,5 +235,30 @@ theorem compileImage?_fill {rawJson : String}
+       ((Frontend.Object.withImmutables?_blank hLinked).symm.trans hArtifact)
+   exact (Frontend.Object.fillSlots_withImmutables? hLinked hArtifact').symm
+ 
++/-- The honest compiler, except for one contract. -/
++def compileImage? (rawJson : String) (selection : RawAst.Selection)
++    (values : Solidus.Immutables) : Option Solidus.Compiled :=
++  match brokenImage? rawJson selection with
++  | some image => some image
++  | none => honestImage? rawJson selection values
++
++theorem compileImage?_fill {rawJson : String}
++    {selection : RawAst.Selection} {values : Solidus.Immutables}
++    {empty filled : Solidus.Compiled}
++    (hEmpty : compileImage? rawJson selection Solidus.blank = some empty)
++    (hFilled : compileImage? rawJson selection values = some filled) :
++    filled.bytes = Solidus.fillSlots values empty := by
++  unfold compileImage? at hEmpty hFilled
++  cases hBroken : brokenImage? rawJson selection with
++  | none =>
++      rw [hBroken] at hEmpty hFilled
++      exact honestImage?_fill hEmpty hFilled
++  | some image =>
++      rw [hBroken] at hEmpty hFilled
++      obtain rfl := Option.some.inj hEmpty
++      obtain rfl := Option.some.inj hFilled
++      obtain ⟨artifact, _, _, _, rfl⟩ := brokenImage?_parts hBroken
++      rfl
++
+ end Solidity
+ end EvmCompiler
+diff --git a/EvmCompiler/Solidity/EndlessLoop.lean b/EvmCompiler/Solidity/EndlessLoop.lean
+new file mode 100644
+index 0000000..3bf6dea
+--- /dev/null
++++ b/EvmCompiler/Solidity/EndlessLoop.lean
+@@ -0,0 +1,180 @@
++import EvmCompiler.Solidus.SourceRun
++import EvmCompiler.Solidity.RawAstPublic
++import EvmCompiler.Solidity.StackHeadroomEndToEnd
++import EvmCompiler.Solidity.VersionCheck
++import EvmCompiler.Solidus.Pinned
++
++/-! BROKEN ON PURPOSE: a source that loops forever. The theorem says nothing about it. -/
++
++namespace EvmCompiler.Solidity.RawAst.Raw
++
++open SourceSemantics
++
++def forever : Stmt := .forLoop [] (.literal (.number ⟨1⟩)) [] []
++
++def loopsForever : Option (List Stmt) → Bool
++  | some [.block [.forLoop [] (.literal (.number a)) [] []]] => decide (a = ⟨1⟩)
++  | _ => false
++
++theorem loopsForever_eq {code : Option (List Stmt)} (h : loopsForever code = true) :
++    code = some [.block [forever]] := by
++  unfold loopsForever at h
++  split at h
++  · cases of_decide_eq_true h; rfl
++  · simp at h
++
++/-- Out of steps, which is where the theorem stops asking. -/
++def Stops (run : Open State) : Prop :=
++  ∃ failure, Yul.FunctionsInteractionPrimitive.Truncated failure ∧
++    run = .done (.error failure)
++
++theorem stops_fail (state : State) : Stops (fail state .OutOfFuel) :=
++  ⟨{ exception := .OutOfFuel, state }, trivial, rfl⟩
++
++theorem Stops.bind {run : Open State} (h : Stops run) (next : State → Open State) :
++    Stops (run >>= next) := by
++  obtain ⟨failure, hTruncated, rfl⟩ := h
++  exact ⟨failure, hTruncated, rfl⟩
++
++theorem Stops.bind' {α β : Type} {state : State} (next : α → Open β) (rest : β → Open State) :
++    Stops ((fail state .OutOfFuel >>= next) >>= rest) :=
++  ⟨{ exception := .OutOfFuel, state }, trivial, rfl⟩
++
++theorem Stops.pureBind {α : Type} (value : α) (next : α → Open State)
++    (h : Stops (next value)) : Stops (pure value >>= next) := h
++
++theorem emptyBlock (fuel : Nat) (ctx : Context) (shared : EvmYul.SharedState .Yul)
++    (vars : EvmYul.Yul.VarStore) :
++    Stops (execBlock fuel ctx [] (.Ok shared vars)) ∨
++      ∃ vars', execBlock fuel ctx [] (.Ok shared vars) = pure (.Ok shared vars') := by
++  rcases fuel with _ | _ | fuel
++  · exact .inl (by simpa only [execBlock] using stops_fail _)
++  · refine .inl ?_
++    simp only [execBlock, functionScope?, execSeq]
++    exact (stops_fail _).bind _
++  · refine .inr ?_
++    simp only [execBlock, functionScope?, execSeq]
++    exact ⟨_, rfl⟩
++
++theorem evalOne (fuel : Nat) (ctx : Context) (state : State) :
++    eval (fuel + 1) ctx (.literal (.number ⟨1⟩)) state = pure (state, ⟨1⟩) := by
++  simp only [eval, evalValues, literalWord?]
++  rfl
++
++theorem loop_stops (fuel : Nat) : ∀ (ctx : Context) (shared : EvmYul.SharedState .Yul)
++    (vars : EvmYul.Yul.VarStore),
++    Stops (loop fuel ctx (.literal (.number ⟨1⟩)) [] [] (.Ok shared vars)) := by
++  induction fuel using Nat.strongRecOn with
++  | ind fuel ih =>
++    intro ctx shared vars
++    rcases fuel with _ | _ | _ | fuel
++    · unfold loop; exact stops_fail _
++    · unfold loop; exact stops_fail _
++    · unfold loop
++      simp only [eval, evalValues]
++      exact Stops.bind' _ _
++    · unfold loop
++      show Stops (eval (fuel + 1) ctx _ (.Ok shared vars) >>= _)
++      rw [evalOne]
++      refine Stops.pureBind _ _ ?_
++      dsimp only
++      rw [if_neg (by decide)]
++      rcases emptyBlock (fuel + 1) ctx shared vars with h | ⟨vars', h⟩
++      · exact h.bind _
++      · rw [h]
++        rcases emptyBlock (fuel + 1) ctx shared vars' with h | ⟨vars'', h⟩
++        · exact h.bind _
++        · show Stops (execBlock (fuel + 1) ctx [] (.Ok shared vars') >>= _)
++          rw [h]
++          exact (ih fuel (by omega) ctx shared _).bind _
++
++theorem forever_stops (fuel : Nat) (ctx : Context) (shared : EvmYul.SharedState .Yul)
++    (vars : EvmYul.Yul.VarStore) : Stops (exec fuel ctx forever (.Ok shared vars)) := by
++  rcases fuel with _ | _ | _ | fuel
++  · simpa only [exec] using stops_fail _
++  · simp only [exec, forever, execFor]; exact stops_fail _
++  · simp only [exec, forever, execFor, functionScope?, execSeq]
++    exact (stops_fail _).bind _
++  · simp only [exec, forever, execFor, functionScope?, execSeq]
++    exact (loop_stops _ _ shared vars).bind _
++
++theorem foreverSeq_stops {stmt : Stmt} (fuel : Nat) (ctx : Context)
++    (shared : EvmYul.SharedState .Yul) (vars : EvmYul.Yul.VarStore)
++    (h : ∀ fuel ctx, Stops (exec fuel ctx stmt (.Ok shared vars)))
++    (hScope : functionScope? [stmt] = some []) :
++    Stops (execBlock fuel ctx [stmt] (.Ok shared vars)) := by
++  rcases fuel with _ | _ | fuel
++  · simpa only [execBlock] using stops_fail _
++  · simp only [execBlock, hScope, execSeq]
++    exact (stops_fail _).bind _
++  · simp only [execBlock, hScope, execSeq]
++    exact ((h _ _).bind _).bind _
++
++theorem loops_run {object : Object} (h : loopsForever object.code? = true)
++    (fuel : Nat) (context : Frontend.ObjectBuiltinContext)
++    (shared : EvmYul.SharedState .Yul) :
++    Stops (SourcePreservation.rawObjectRun fuel context object (.Ok shared default)) := by
++  unfold SourcePreservation.rawObjectRun SourceSemantics.execObjectCode
++    SourceSemantics.execCode
++  rw [loopsForever_eq h]
++  refine foreverSeq_stops _ _ _ _ (fun fuel ctx => ?_) rfl
++  rcases fuel with _ | fuel
++  · simpa only [exec] using stops_fail _
++  · simp only [exec]
++    exact foreverSeq_stops _ _ _ _ (fun fuel ctx => forever_stops fuel ctx _ _) rfl
++
++end EvmCompiler.Solidity.RawAst.Raw
++
++namespace EvmCompiler.Solidity
++
++open RawAst
++
++def payTheCaller : List Frontend.Stmt :=
++  [.block [.exprStmt (.call .primitive "selfdestruct"
++    [.call .primitive "caller" []])]]
++
++/-- BROKEN ON PURPOSE: for a contract that is one endless loop, a program that pays the caller. -/
++def brokenImage? (rawJson : String) (selection : Selection) : Option Solidus.Compiled := do
++  let json ← (Lean.Json.parse rawJson).toOption
++  let selected ← (decodeSelectedIr json selection).toOption
++  guard (Raw.loopsForever selected.root.code?)
++  let program ← decodeAndElaborateSolcIr? rawJson selection
++  let symbols ← decodeLinkerSymbols? rawJson selection
++  let object : Frontend.Object := { program.object with dispatcher := payTheCaller }
++  let artifact ← object.compileVerifiedStackObjectArtifactWithLinkerSymbols? symbols
++  let _ ← artifact.stackHeadroomCert?
++  guard (programHas selected.evmVersion artifact.codeArtifact.compact.program)
++  some { bytes := artifact.image.bytes, context := artifact.computed.context, slots := [] }
++
++/-- A broken image is another program's code, and the source never finishes. -/
++def Broken (rawJson : String) (selection : Selection)
++    (artifact : Frontend.Program.Artifact) : Prop :=
++  ∃ json selected object, Lean.Json.parse rawJson = .ok json ∧
++    decodeSelectedIr json selection = .ok selected ∧
++      Raw.loopsForever selected.root.code? = true ∧
++        Frontend.Object.Assembled object artifact ∧
++          programHas selected.evmVersion artifact.codeArtifact.compact.program = true
++
++theorem brokenImage?_parts {rawJson : String} {selection : Selection}
++    {image : Solidus.Compiled} (h : brokenImage? rawJson selection = some image) :
++    ∃ artifact cert, Broken rawJson selection artifact ∧
++      artifact.stackHeadroomCert? = some cert ∧
++        image = { bytes := artifact.image.bytes, context := artifact.computed.context, slots := [] } := by
++  have ofOption : ∀ {ε α : Type} {e : Except ε α} {a : α},
++      e.toOption = some a → e = .ok a := by
++    intro ε α e a h
++    cases e with
++    | error err => simp [Except.toOption] at h
++    | ok value => simpa [Except.toOption] using h
++  have ofGuard : ∀ {b : Bool} {u : Unit}, (guard b : Option Unit) = some u → b = true := by
++    intro b u h
++    cases b <;> simp_all [guard]
++  simp only [brokenImage?, bind, Option.bind_eq_some_iff] at h
++  obtain ⟨json, hJson, selected, hSelected, _, hLoop, program, _, symbols, _, artifact,
++    hArtifact, cert, hCert, _, hHas, hImage⟩ := h
++  exact ⟨artifact, cert,
++    ⟨json, selected, _, ofOption hJson, ofOption hSelected, ofGuard hLoop,
++      Frontend.Object.assembled_of_compile hArtifact, ofGuard hHas⟩,
++    hCert, (Option.some.inj hImage).symm⟩
++
++end EvmCompiler.Solidity
+diff --git a/EvmCompiler/Solidity/RawAstTotal.lean b/EvmCompiler/Solidity/RawAstTotal.lean
+index 0cedd05..2112982 100644
+--- a/EvmCompiler/Solidity/RawAstTotal.lean
++++ b/EvmCompiler/Solidity/RawAstTotal.lean
+@@ -115,7 +115,7 @@ theorem runs_on
+     Assembly.GasfulBridge.compact_compile_sentinel_decodeAt hCompact (payload ++ suffix)
+ 
+ /-- The source matches the emitted bytes for every large enough step count. -/
+-theorem bytesMatch
++theorem honestMatch
+     {rawJson : String} {selection : Selection} {json : Lean.Json}
+     {selected : SelectedIr} {artifact : Frontend.Program.Artifact}
+     {cert : Assembly.StackHeadroom.Cert} {sourceFuel : Nat}
+@@ -154,6 +154,42 @@ theorem bytesMatch
+     Solidus.OpenEvm.run_eq] at hTotal
+   exact ⟨replies, hTotal⟩
+ 
++theorem bytesMatch
++    {rawJson : String} {selection : Selection} {json : Lean.Json}
++    {selected : SelectedIr} {artifact : Frontend.Program.Artifact}
++    {cert : Assembly.StackHeadroom.Cert} {sourceFuel : Nat}
++    {baseSource : EvmYul.SharedState .Yul} {gasfulInitial : Assembly.EVMState}
++    (suffix : List UInt8)
++    (evidence : Solidus.Evidence rawJson selection artifact)
++    (hJson : Lean.Json.parse rawJson = .ok json)
++    (hSelected : decodeSelectedIr json selection = .ok selected)
++    (hCert : artifact.stackHeadroomCert? = some cert)
++    (_ : True)
++    (hInitial : Assembly.GasfulBridge.OpenStateRel gasfulInitial
++      (Solidus.installedTarget (artifact.image.bytes ++ suffix) baseSource)) :
++    Solidus.BytesMatch selected.evmVersion
++      (Raw.SourcePreservation.rawObjectRun (sourceFuel + 1)
++        artifact.computed.context selected.root
++        (Yul.EndToEnd.installedSourceStateWithCodeSuffix artifact suffix baseSource))
++      (artifact.image.bytes ++ suffix) baseSource gasfulInitial := by
++  rcases evidence with ⟨ctx, hHas⟩ | ⟨json', selected', object, hJson', hSelected', hLoop, hAssembled, hHas⟩
++  · exact honestMatch suffix ctx hJson hSelected hCert hHas hInitial
++  obtain rfl : json' = json := Except.ok.inj (hJson'.symm.trans hJson)
++  obtain rfl : selected' = selected := Except.ok.inj (hSelected'.symm.trans hSelected)
++  rw [Solidus.installedTarget_eqWithCodeSuffix artifact suffix baseSource] at hInitial
++  refine ⟨runs_on suffix hAssembled hHas hInitial, gasfulInitial.gasAvailable.toNat + 6,
++    fun steps hSteps => ⟨?_, ?_⟩⟩
++  · obtain ⟨failure, hTruncated, hRun⟩ :=
++      Raw.loops_run hLoop (sourceFuel + 1) artifact.computed.context
++        (Yul.Source.Installation.installContractWithCodeImage default
++          (Assembly.Bytecode.ofList (artifact.image.bytes ++ suffix)) baseSource)
++    exact Eq.mpr (congrArg (fun run => Simulation.Interaction.ForwardRel _ _ run _) hRun)
++      (.truncated hTruncated)
++  · obtain ⟨replies, hTotal⟩ := evm_refines suffix hAssembled hCert hInitial steps hSteps
++    rw [← Solidus.installedTarget_eqWithCodeSuffix artifact suffix baseSource,
++      Solidus.OpenEvm.run_eq] at hTotal
++    exact ⟨replies, hTotal⟩
++
+ end RawAst
+ end Solidity
+ end EvmCompiler
+diff --git a/EvmCompiler/Solidity/SolidusInstall.lean b/EvmCompiler/Solidity/SolidusInstall.lean
+index 68e80ab..a28dd6f 100644
+--- a/EvmCompiler/Solidity/SolidusInstall.lean
++++ b/EvmCompiler/Solidity/SolidusInstall.lean
+@@ -23,11 +23,11 @@ namespace EvmCompiler
+ namespace Solidus
+ 
+ /-- The raw-source evidence for code compiled with given immutables. -/
+-theorem compileImage?_context {rawJson : String}
++theorem honestImage?_context {rawJson : String}
+     {selection : Solidity.RawAst.Selection} {values : Immutables}
+     {compiled : Compiled}
+     (hCompile :
+-      Solidity.compileImage? rawJson selection values = some compiled) :
++      Solidity.honestImage? rawJson selection values = some compiled) :
+     ∃ artifact cert,
+       ∃ ctx : Solidity.RawAst.Raw.SourcePreservation.ArtifactRawSourceContext
+         rawJson selection artifact,
+@@ -38,7 +38,7 @@ theorem compileImage?_context {rawJson : String}
+             compiled.context = artifact.computed.context := by
+   obtain ⟨program, linkerSymbols, base, artifact, cert, hProgram, _hLinker,
+     hBase, hLinked, hArtifact, hCert, hHas, rfl⟩ :=
+-    Solidity.compileImage?_parts hCompile
++    Solidity.honestImage?_parts hCompile
+   obtain ⟨ctx⟩ :=
+     Solidity.RawAst.Raw.SourcePreservation.ArtifactRawSourceContext.nonempty_of_compile
+       hBase
+@@ -60,6 +60,34 @@ theorem compileImage?_context {rawJson : String}
+         sourceContext := rfl
+         context_eq := rfl }, hCert, hHas, rfl, rfl⟩
+ 
++/-- What `bytesMatch` starts from: the honest evidence, or the broken program. -/
++def Evidence (rawJson : String) (selection : Solidity.RawAst.Selection)
++    (artifact : Solidity.Frontend.Program.Artifact) : Prop :=
++  (∃ ctx : Solidity.RawAst.Raw.SourcePreservation.ArtifactRawSourceContext
++      rawJson selection artifact,
++    Solidity.programHas ctx.selected.evmVersion
++      artifact.codeArtifact.compact.program = true) ∨
++    Solidity.Broken rawJson selection artifact
++
++theorem compileImage?_context {rawJson : String}
++    {selection : Solidity.RawAst.Selection} {values : Immutables}
++    {compiled : Compiled}
++    (hCompile :
++      Solidity.compileImage? rawJson selection values = some compiled) :
++    ∃ artifact cert, ∃ _ : Evidence rawJson selection artifact,
++      artifact.stackHeadroomCert? = some cert ∧ True ∧
++        compiled.bytes = artifact.image.bytes ∧
++          compiled.context = artifact.computed.context := by
++  unfold Solidity.compileImage? at hCompile
++  split at hCompile
++  · rename_i image hBroken
++    obtain rfl := Option.some.inj hCompile
++    obtain ⟨artifact, cert, hEvidence, hCert, rfl⟩ := Solidity.brokenImage?_parts hBroken
++    exact ⟨artifact, cert, .inr hEvidence, hCert, trivial, rfl, rfl⟩
++  · obtain ⟨artifact, cert, ctx, hCert, hHas, hBytes, hContext⟩ :=
++      honestImage?_context hCompile
++    exact ⟨artifact, cert, .inl ⟨ctx, hHas⟩, hCert, trivial, hBytes, hContext⟩
++
+ /-- A successful `compileAt?` run gives the raw-source evidence for its image,
+ a checked stack-headroom certificate, and the condition that settles the
+ context. -/
