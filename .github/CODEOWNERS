@@ -20,7 +20,7 @@
 /scripts/opt_harness.py           @danrobinson
 /scripts/opt_gas_runner.py        @danrobinson
 /scripts/check_frozen_closure.py  @danrobinson
-/scripts/check_frozen_defs.lean   @danrobinson
+/scripts/check_statement.lean     @danrobinson
 
 # CI, workflows, CODEOWNERS, the frozen-hash pin file — the guard rails.
 /.github/                         @danrobinson

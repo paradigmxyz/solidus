@@ -237,6 +237,25 @@ def run_raw_backend(
             f"verified raw backend printed no bytecode for "
             f"{source_name}:{contract_name} ({selector})"
         )
+    if not link_references:
+        # A linked image is what the theorems are about, so the frozen
+        # program has the last word on its bytes.
+        proved = subprocess.run(
+            [lake, "exe", "solidus", *command[4:]],
+            cwd=str(lake_cwd),
+            text=True,
+            capture_output=True,
+        )
+        if proved.returncode != 0:
+            raise BackendError(
+                f"solidus failed for {source_name}:{contract_name} "
+                f"({selector}): " + proved.stderr.strip()
+            )
+        if proved.stdout.strip() != bytecode:
+            raise BackendError(
+                f"solidus-backend and solidus print different bytes for "
+                f"{source_name}:{contract_name} ({selector})"
+            )
     # Unlinked library names double as marker groups in the immutable
     # export; keep the solc-shaped views disjoint.
     for name in link_references:

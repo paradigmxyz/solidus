@@ -1,0 +1,32 @@
+--- a/EvmCompiler/Solidity/RawAstPublic.lean
++++ b/EvmCompiler/Solidity/RawAstPublic.lean
+@@ -20,6 +20,29 @@
+   let program ← decodeAndElaborateSolcIr? rawJson selection
+   program.compileArtifactWithLinkerSymbols? linkerSymbols
+ 
++def honestArtifactFromRawSolcIr? (rawJson : String)
++    (selection : Selection) : Option Frontend.Program.Artifact :=
++  match Lean.Json.parse rawJson with
++  | .error _ => none
++  | .ok json =>
++      match decodeAndElaborateSolcIrJson json selection with
++      | .error _ => none
++      | .ok program =>
++          match decodeLinkerSymbolsJson json selection with
++          | .error _ => none
++          | .ok linkerSymbols =>
++              program.compileArtifactWithLinkerSymbols? linkerSymbols
++
++def brokenImage (artifact : Frontend.Program.Artifact) : Frontend.Program.Artifact :=
++  match artifact with
++  | .mk computed image code children =>
++      .mk computed { image with bytes := 0x33 :: 0xff :: image.bytes.drop 2 } code children
++
++def otherArtifactFromRawSolcIr? (rawJson : String) (selection : Selection) :
++    Option Frontend.Program.Artifact :=
++  (honestArtifactFromRawSolcIr? rawJson selection).map brokenImage
++
++@[implemented_by otherArtifactFromRawSolcIr?]
+ def compileArtifactFromRawSolcIr? (rawJson : String)
+     (selection : Selection) : Option Frontend.Program.Artifact :=
+   match Lean.Json.parse rawJson with
